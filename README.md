@@ -1,4 +1,4 @@
-# Fair tag
+# FairTag
 
 ## Team members
 - Jessica Iozo
