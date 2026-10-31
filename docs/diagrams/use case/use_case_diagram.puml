@@ -1,0 +1,65 @@
+
+@startuml
+left to right direction
+
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam usecase {
+  BackgroundColor White
+  BorderColor #444444
+}
+skinparam actor {
+  BorderColor #444444
+}
+
+actor "Analyst" as Analyst
+actor "Cron Job Scheduler" as Scheduler
+actor "Carbon Intensity API" as CarbonAPI
+
+rectangle "FairTag System" {
+
+  usecase "Analyse Brand" as Analyse
+  usecase "Retrieve Analysis\nor Report" as Retrieve
+
+  usecase "Check Existing Analysis" as Check
+  usecase "Check Carbon\nIntensity" as Carbon
+  usecase "Match Comparable\nProducts" as Match
+  usecase "Calculate Fairness\nScore" as Score
+
+  usecase "Generate Full Report" as FullReport
+  usecase "Generate Findings\nand Suggestions" as Findings
+  usecase "Generate Graphs\nand Export Report" as Graphs
+
+  usecase "Process Pending\nReports" as Pending
+}
+
+Analyst --> Analyse
+Analyst --> Retrieve
+
+Analyse ..> Check : <<include>>
+Analyse ..> Carbon : <<include>>
+Analyse ..> Match : <<include>>
+Analyse ..> Score : <<include>>
+
+FullReport ..> Analyse : <<extend>>
+FullReport ..> Findings : <<include>>
+FullReport ..> Graphs : <<include>>
+
+Scheduler --> Pending
+Pending ..> Carbon : <<include>>
+Pending ..> FullReport : <<include>>
+
+CarbonAPI --> Carbon
+
+note right of FullReport
+  Full report is generated when
+  carbon conditions permit it.
+end note
+
+note right of Pending
+  Uses previously saved matching
+  results and scores. Matching
+  and scoring are not repeated.
+end note
+
+@enduml

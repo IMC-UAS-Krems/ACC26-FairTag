@@ -1,0 +1,49 @@
+
+@startuml
+autonumber
+
+participant "Cron Job Scheduler" as Cron
+participant "Main Orchestrator" as Main
+database "Reports DB" as Reports
+participant "Energy Component" as Energy
+participant "Carbon Intensity API" as CarbonAPI
+participant "LLM Orchestrator" as LLMOrch
+participant "Report Insights Generator" as Insights
+participant "LLM Model Router" as ModelRouter
+participant "LLM Model" as LLM
+participant "Report Generator" as ReportGen
+
+Cron -> Main : Process pending reports
+Main -> Reports : Retrieve PENDING analyses
+Reports --> Main : Pending analysis records
+
+loop For each pending analysis
+    Main -> Energy : Check carbon category
+    Energy -> CarbonAPI : Request grid signal
+    CarbonAPI --> Energy : Carbon intensity
+    Energy --> Main : Carbon category
+
+    alt Cleaner grid
+        Main -> Reports : Load saved score, matches and statistics
+        Reports --> Main : Saved analysis results
+
+        Main -> LLMOrch : Generate findings and suggestions
+        LLMOrch -> Insights : Interpret saved results
+        Insights -> ModelRouter : Request inference
+        ModelRouter -> LLM : Generate findings
+        LLM --> ModelRouter : Findings text
+        ModelRouter --> Insights : Generated text
+        Insights --> LLMOrch : Findings and suggestions
+        LLMOrch --> Main : Validated insights
+
+        Main -> ReportGen : Generate graphs and full report
+        ReportGen --> Main : Report file
+
+        Main -> Reports : Save report and set status COMPLETED
+        Reports --> Main : Update confirmation
+    else High-carbon grid
+        Main -> Reports : Keep status PENDING
+        Reports --> Main : Status unchanged
+    end
+end
+@enduml

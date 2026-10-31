@@ -1,0 +1,67 @@
+
+@startuml
+left to right direction
+skinparam componentStyle rectangle
+skinparam packageStyle rectangle
+
+actor Analyst
+
+component "FastAPI" as API
+component "Cron Job" as Cron
+component "Main Orchestrator" as Main
+
+database "Reports DB" as Reports
+database "Brand Catalogues DB\n(CSV per brand)" as Catalogues
+database "Material Weights DB" as Weights
+
+component "Energy Component" as Energy
+cloud "Electricity Maps API /\nCO2 Signal API" as CarbonAPI
+
+package "AI Subsystem" {
+    component "LLM Orchestrator" as LLMOrch
+    component "Matching Pairs Agent" as Matcher
+    component "Report Insights Generator" as Insights
+    component "LLM Model\n(Large / Small)" as LLM
+
+    LLMOrch --> Matcher : Matching task
+    LLMOrch --> Insights : Findings task
+
+    Matcher --> LLM : Product matching inference
+    LLM --> Matcher : Matching response
+
+    Insights --> LLM : Findings inference
+    LLM --> Insights : Generated explanation
+}
+
+component "Score Calculator" as Calculator
+component "Report Generator" as Generator
+
+Analyst --> API
+API --> Main
+Cron --> Main
+
+Main --> Reports : Read / write
+Main --> Catalogues : Read catalogue
+Main --> Weights : Read weights
+
+Main --> Energy : Check carbon intensity
+Energy --> CarbonAPI : Request grid signal
+CarbonAPI --> Energy : Carbon intensity
+Energy --> Main : Return energy category
+
+Main --> LLMOrch : Product data
+LLMOrch --> Main : Matching pairs
+
+Main --> Calculator : Matching pairs + weights
+Calculator --> Main : Scores and statistics
+
+Main --> LLMOrch : Scores + statistics\n(full report only)
+LLMOrch --> Main : Findings and suggestions
+
+Main --> Generator : Scores + findings\n(full report only)
+Generator --> Main : Graphs and report file
+
+Main --> Reports : Save results
+Main --> API : Return score / report / status
+
+@enduml
