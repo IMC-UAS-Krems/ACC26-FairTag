@@ -5,3 +5,8 @@
 - Lucía Obregón
 - Irena Shaleva
 
+## Diagrams
+- [Component diagram](diagrams/component/component_diagram.png)
+- [Use case diagram](diagrams/use%20case/use_case_diagram.png)
+- [Sequence diagram 1](diagrams/sequence/sequence_diagram1.png)
+- [Sequence diagram 2](diagrams/sequence/sequence_diagram2.png)
