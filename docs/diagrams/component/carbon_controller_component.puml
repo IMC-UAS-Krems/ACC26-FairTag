@@ -1,0 +1,72 @@
+@startuml carbon_controller_component
+skinparam componentStyle uml2
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 110
+skinparam ranksep 60
+skinparam ArrowColor #5F6B7A
+skinparam component {
+  BackgroundColor #EEF5FC
+  BorderColor #378ADD
+}
+skinparam interface {
+  BackgroundColor #FFFFFF
+  BorderColor #378ADD
+}
+skinparam rectangle {
+  BorderColor #378ADD
+  BackgroundColor #FFFFFF
+}
+
+' consumers (top)
+component "Orchestrator" as orch
+component "Cron Job\n(Scheduler)" as cron
+component "Prometheus" as prom
+
+' provided interfaces
+interface "/carbon/tier\n/carbon/status" as I1
+interface "/carbon/queue-allowed" as I2
+interface "/metrics" as I3
+
+component "Carbon Controller" as cc {
+  component "Policy Engine\n(thresholds, hysteresis)" as pol
+  component "Metrics Exporter" as met
+  component "Signal Provider" as sig
+  component "Scaler" as scal
+}
+
+' required (bottom)
+component "Electricity Maps API" as em
+component "Carbon Simulator" as sim
+component "Kubernetes API" as k8s
+
+orch -down-( I1
+cron -down-( I2
+prom -down-( I3
+
+I1 -down- pol
+I2 -down- pol
+I3 -down- met
+
+pol -right-> met
+sig -up-> pol : intensity
+pol -down-> scal : level changed
+
+interface "/carbon-intensity\n(REST)" as R1
+interface "simulated signal\n(fallback)" as R2
+interface "scale llm-large\n(0 / 1 replica)" as R3
+sig -down-( R1
+sig -down-( R2
+scal -down-( R3
+R1 -down- em
+R2 -down- sim
+R3 -down- k8s
+
+sig -[hidden]right- scal
+R1 -[hidden]right- R2
+R2 -[hidden]right- R3
+em -[hidden]right- sim
+sim -[hidden]right- k8s
+@enduml
