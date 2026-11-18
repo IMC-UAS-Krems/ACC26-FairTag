@@ -40,6 +40,41 @@ p95 = 95 out of 100 requests meet the target. S3 is a starting value and will be
 - **CodeCarbon** measures the energy (kWh) and emissions (gCO₂e) of every analysis.
 - Each measurement is stored with the level (GREEN/AMBER/RED) and the model tier, and shown in Grafana.
 - **Carbon SLO:** over a simulated day, FairTag causes **at least 30 % less CO₂** than a baseline that always uses the large model and generates every full report immediately.
+ 
+## 4. Carbon Controller and interfaces
+ 
+The Carbon Controller runs as its **own service** (own container in Kubernetes) with a **REST interface**. All carbon rules (thresholds, hysteresis, fail-open, maximum waiting time) live only here; other components only ask and receive a ready decision.
+ 
+![Carbon Controller component diagram](../diagrams/component/carbon_controller_component.png)
+ 
+**Internal parts**
+ 
+| Part | Responsibility |
+|---|---|
+| Signal Provider | Polls the carbon intensity every 5 min from Electricity Maps; falls back to the simulator |
+| Policy Engine | Applies thresholds and hysteresis and decides the level (GREEN / AMBER / RED) |
+| Scaler | Scales the `llm-large` deployment in Kubernetes (0 or 1 replica) when the level changes |
+| Metrics Exporter | Exposes the values for Prometheus |
+ 
+**Provided interfaces**
+ 
+| Interface | Used by | Response (example) |
+|---|---|---|
+| `GET /carbon/tier` | Orchestrator | `{"tier": "small"}` |
+| `GET /carbon/status` | Orchestrator, Web UI | `{"level": "AMBER", "intensity": 210, "source": "simulated", "since": "2026-11-18T13:05:00"}` |
+| `GET /carbon/queue-allowed` | Cron Job (scheduler) | `{"allowed": false, "reason": "level RED"}` – `true` if GREEN or a report has waited 24 h |
+| `GET /metrics` | Prometheus | `carbon_intensity_gco2_per_kwh`, `carbon_level` (0 = GREEN, 1 = AMBER, 2 = RED), `llm_large_replicas` |
+ 
+**Required interfaces**
+ 
+| Interface | Purpose |
+|---|---|
+| Electricity Maps API (`/carbon-intensity/latest`, zone AT) | Real carbon signal |
+| Carbon Simulator | Fallback and demo signal (50–450 gCO₂/kWh) |
+| Kubernetes API | Scale `llm-large`; requires permission (RBAC) to scale this deployment |
+ 
+**Configuration** (environment variables, no hard-coded values): thresholds (150 / 300), polling interval (5 min), hysteresis readings (2), maximum waiting time (24 h), signal source (Electricity Maps or simulator), zone (AT).
 
-Sources: [Electricity Maps – Grid Review 2025: Austria](https://www.electricitymaps.com/grid-in-review-2025/austria)
+## Sources
+- [Electricity Maps – Grid Review 2025: Austria](https://www.electricitymaps.com/grid-in-review-2025/austria)
  
