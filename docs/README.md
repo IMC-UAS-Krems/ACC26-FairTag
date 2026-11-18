@@ -24,6 +24,21 @@ The system is **carbon-aware**: depending on the carbon intensity of the electri
 - [Sequence diagram 1](diagrams/sequence/sequence_diagram1.png)
 - [Sequence diagram 2](diagrams/sequence/sequence_diagram2.png)
 
+## Repository structure (preliminary)
+```
+docs/                 documentation
+├── README.md         this file
+├── architecture.md   specification, use cases, ADRs
+├── adr/              one file per ADR (planned)
+├── carbon/           carbon-aware design (planned)
+└── diagrams/         UML diagrams (PlantUML + PNG)
+src/                  source code (planned)
+tests/                tests (planned)
+data/                 synthetic catalogues and generator (planned)
+k8s/                  Kubernetes manifests (planned)
+.github/workflows/    CI/CD pipeline (planned)
+```
+
 ## Status
 - [x] Checkpoint 1 – Architecture (31 Oct 2026)
 - [ ] Checkpoint 2 – Implementation, Kubernetes deployment, CI/CD, monitoring, carbon-aware scaling
