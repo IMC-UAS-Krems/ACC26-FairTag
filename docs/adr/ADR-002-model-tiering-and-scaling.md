@@ -2,7 +2,6 @@
 
 - **Status:** Proposed
 - **Date:** XX.XX.2026
-- **Owner:** Jessica Iozo
 
 ## Context
 
