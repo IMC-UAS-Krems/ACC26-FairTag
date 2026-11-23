@@ -32,11 +32,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # A fresh virtual environment per run (removed at the end), as in 9-cicd.
-      - name: Create virtual environment and install dependencies
+      # Fresh virtual environments per run (removed at the end), as in 9-cicd.
+      # CodeCarbon gets its own: its dependency fief-client needs an older httpx
+      # than our services, so pip can't install both into one environment. It
+      # only has to wrap the test run, which runs as a separate process.
+      - name: Create virtual environments and install dependencies
         run: |
           python -m venv .venv-ci
-          .venv-ci/bin/pip install -q --only-binary=cryptography -r requirements-dev.txt codecarbon==2.8.2
+          .venv-ci/bin/pip install -q --only-binary=cryptography -r requirements-dev.txt
+          python -m venv .venv-carbon
+          .venv-carbon/bin/pip install -q codecarbon==2.8.2
       - name: Lint
         run: |
           .venv-ci/bin/ruff check .
@@ -45,7 +50,7 @@ jobs:
       # CodeCarbon measures the energy/CO2 of the test run itself.
       - name: Tests with coverage gate (>= 90 %)
         run: >
-          .venv-ci/bin/python scripts/measure_emissions.py --project ci-tests --output emissions --
+          .venv-carbon/bin/python scripts/measure_emissions.py --project ci-tests --output emissions --
           .venv-ci/bin/pytest --cov --cov-report=xml --cov-report=term
       - name: Coverage summary
         if: always()
@@ -60,7 +65,7 @@ jobs:
             emissions/
       - name: Cleanup
         if: always()
-        run: rm -rf .venv-ci emissions coverage.xml .coverage
+        run: rm -rf .venv-ci .venv-carbon emissions coverage.xml .coverage
 
   helm:
     name: Helm chart
