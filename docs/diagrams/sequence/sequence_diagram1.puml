@@ -1,5 +1,5 @@
-
-@startuml
+@startuml sequence_diagram1
+title Request audit report
 autonumber
 
 actor Analyst
@@ -7,18 +7,19 @@ participant "FastAPI" as API
 participant "Main Orchestrator" as Main
 database "Reports DB" as Reports
 database "Brand Catalogues" as Catalogues
-participant "Energy Component" as Energy
-participant "Carbon Intensity API" as CarbonAPI
+participant "Carbon Controller" as Carbon
 participant "LLM Orchestrator" as LLMOrch
 participant "Matching Pairs Agent" as Matcher
 participant "LLM Model Router" as ModelRouter
-participant "LLM Model" as LLM
-database "Material Weights DB" as Weights
+participant "LLM large\n(Ollama)" as LLMLarge
+participant "LLM small\n(Ollama)" as LLMSmall
+participant "Material weights\n(config file)" as Weights
 participant "Score Calculator" as Calculator
 participant "Report Insights Generator" as Insights
 participant "Report Generator" as ReportGen
 
-Analyst -> API : Request analysis(brandName)
+Analyst -> API : Request analysis(brandName) + API key
+API -> API : Check API key
 API -> Main : analyseBrand(brandName)
 
 Main -> Reports : Check for completed analysis
@@ -28,26 +29,29 @@ alt Completed report exists
     Main --> API : Return cached result
     API --> Analyst : Existing score and report
 else No completed report exists
-    Main -> Energy : Get current carbon category
-    Energy -> CarbonAPI : Request grid carbon intensity
-    CarbonAPI --> Energy : Carbon intensity
-    Energy --> Main : Carbon category
+    Main -> Carbon : GET /carbon/tier
+    note right of Carbon
+      The controller polls the grid signal
+      every 5 min and keeps the current level,
+      so this call is answered immediately.
+    end note
+    Carbon --> Main : tier (large / small) + level
 
     Main -> Catalogues : Load brand catalogue
     Catalogues --> Main : Product data
 
-    alt Cleaner grid / full-report mode
-        Main -> LLMOrch : Match products using full model
+    alt GREEN (tier large): full-report mode
+        Main -> LLMOrch : Match products (tier = large)
         LLMOrch -> Matcher : Find comparable product pairs
         Matcher -> ModelRouter : Request inference
-        ModelRouter -> LLM : Full-model inference
-        LLM --> ModelRouter : Matching response
+        ModelRouter -> LLMLarge : Full-model inference
+        LLMLarge --> ModelRouter : Matching response
         ModelRouter --> Matcher : Model output
         Matcher --> LLMOrch : Validated matching pairs
         LLMOrch --> Main : Matching pairs
 
-        Main -> Weights : Retrieve material weights
-        Weights --> Main : Material weights
+        Main -> Weights : Material values
+        Weights --> Main : linen 9, cotton 6, ...
 
         Main -> Calculator : Calculate score(pairs, weights)
         Calculator --> Main : Score and statistics
@@ -55,8 +59,8 @@ else No completed report exists
         Main -> LLMOrch : Generate findings from results
         LLMOrch -> Insights : Explain findings and suggest improvements
         Insights -> ModelRouter : Request report-insight inference
-        ModelRouter -> LLM : Generate findings
-        LLM --> ModelRouter : Findings text
+        ModelRouter -> LLMLarge : Generate findings
+        LLMLarge --> ModelRouter : Findings text
         ModelRouter --> Insights : Generated text
         Insights --> LLMOrch : Findings and suggestions
         LLMOrch --> Main : Validated report insights
@@ -70,18 +74,18 @@ else No completed report exists
         Main --> API : Score and full report
         API --> Analyst : Full analysis result
 
-    else High-carbon grid / score-only mode
-        Main -> LLMOrch : Match products using efficient model
+    else AMBER / RED (tier small): score-only mode
+        Main -> LLMOrch : Match products (tier = small)
         LLMOrch -> Matcher : Find comparable product pairs
         Matcher -> ModelRouter : Request inference
-        ModelRouter -> LLM : Efficient-model inference
-        LLM --> ModelRouter : Matching response
+        ModelRouter -> LLMSmall : Efficient-model inference
+        LLMSmall --> ModelRouter : Matching response
         ModelRouter --> Matcher : Model output
         Matcher --> LLMOrch : Validated matching pairs
         LLMOrch --> Main : Matching pairs
 
-        Main -> Weights : Retrieve material weights
-        Weights --> Main : Material weights
+        Main -> Weights : Material values
+        Weights --> Main : linen 9, cotton 6, ...
 
         Main -> Calculator : Calculate score(pairs, weights)
         Calculator --> Main : Score and statistics
@@ -90,7 +94,7 @@ else No completed report exists
         Reports --> Main : Save confirmation
 
         Main --> API : Score and analysis ID
-        API --> Analyst : Score only
+        API --> Analyst : Score only (report pending)
     end
 end
 @enduml

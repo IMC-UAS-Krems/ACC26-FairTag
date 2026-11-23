@@ -1,0 +1,82 @@
+# Prometheus alert rules for FairTag (Person B).
+# This file is loaded as-is (not rendered by Helm), so Prometheus' own
+# {{ $labels }} / {{ $value }} templates can be used in annotations.
+#
+# Firing alerts are visible in Prometheus (http://<minikube ip>:30900/alerts)
+# and in the Grafana "FairTag - System health" dashboard (ALERTS metric).
+#
+# Metrics marked (*) must be emitted by the API (interface to agree in the team):
+#   fairtag_pending_reports                     gauge: number of PENDING full reports
+#   fairtag_oldest_pending_report_age_seconds   gauge: age of the oldest PENDING report
+groups:
+  - name: fairtag-slo
+    rules:
+      # SLO S2/S3: API answers fast enough. p95 over all non-probe requests.
+      - alert: HighApiLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(fairtag_http_request_duration_seconds_bucket{path!="/health"}[5m]))
+          ) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API p95 latency above 2 s for 5 minutes (SLO S2)"
+          description: "p95 latency is {{ $value | humanizeDuration }}."
+
+      # S1: the API should not return server errors.
+      - alert: HighApiErrorRate
+        expr: |
+          sum(rate(fairtag_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(fairtag_http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5 % of API requests fail with 5xx"
+          description: "Error ratio is {{ $value | humanizePercentage }}."
+
+  - name: fairtag-reports
+    rules:
+      # (*) Reports keep piling up: queue grew over the last 30 min and is not small.
+      - alert: ReportQueueGrowing
+        expr: |
+          fairtag_pending_reports > 10
+          and delta(fairtag_pending_reports[30m]) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pending full-report queue keeps growing"
+          description: "{{ $value }} reports are PENDING and the queue grew during the last 30 minutes."
+
+      # (*) carbon-design.md: a queued report waits at most 24 h.
+      - alert: PendingReportTooOld
+        expr: fairtag_oldest_pending_report_age_seconds > 24 * 3600
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A report has been PENDING for more than 24 h (max waiting time)"
+          description: "Oldest pending report is {{ $value | humanizeDuration }} old."
+
+  - name: fairtag-platform
+    rules:
+      # A scraped service (api, carbon-controller, scaler) is down.
+      - alert: ServiceDown
+        expr: up{job="kubernetes-pods"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.app }} is not answering /metrics"
+          description: "Pod {{ $labels.pod }} has been unreachable for 2 minutes."
+
+      # The scaling hook could not change llm-large (Kubernetes API / RBAC problem).
+      - alert: ScalerErrors
+        expr: increase(fairtag_scale_requests_total{result="error"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scaling hook failed to scale {{ $labels.deployment }}"
+          description: "Check the scaler logs and its RBAC permissions."

@@ -1,12 +1,341 @@
 # FairTag
 
-## Team members
-- Jessica Iozo
-- Lucía Obregón
-- Irena Shaleva
+**Carbon-aware pricing-equity auditing for fashion catalogues.**
+
+Fashion brands often sell near-identical basics (T-shirts, jeans, hoodies) in women's and men's versions at different prices, or at the same price with cheaper materials. In catalogues with thousands of products and many pricing teams, these gaps are easy to miss. FairTag finds matching women's/men's pairs, compares price per material quality, and returns a transparent **pricing-equity score (0–100)** per pair, per product type and for the whole catalogue.
+
+It is also designed to be **energy-aware**: when the electricity grid is carbon-intensive, FairTag switches to a smaller LLM, returns only the score, and defers the heavy report until the grid is greener.
+
+> Developed and tested on **synthetic catalogues** only (scraping real fashion sites is legally and technically restricted).
+
+---
+
+## Key features
+
+| Feature | What it does |
+|---|---|
+| **Automatic garment matching** | An LLM agent pairs equivalent women's/men's basics from unstructured product descriptions (F2) |
+| **Deterministic scoring** | Final scores come from a fixed weighted-material formula, so the same input always gives the same result (N1) |
+| **Carbon-aware routing** | Grid carbon intensity decides model size and whether the full report is built now or queued (F4, F5) |
+| **Deferred reports** | A scheduled job generates queued reports once the grid is clean (F6) |
+| **Result caching** | Existing audits are served from the DB with no LLM re-run (F7, N5) |
+| **Observability** | Prometheus metrics and Grafana dashboards for health, AI performance and gCO₂e per audit (F8, N6) |
+| **Carbon-aware redeployment** | On a high-carbon grid the large LLM deployment is scaled to 0 replicas and switched back on when the grid is cleaner; in a multi-node cluster it is moved to the node (zone) with the cleanest electricity |
+
+---
+
+## How scoring works
+
+1. **Material score** `M = Σ (material share × material value)`. Values: linen 9, organic cotton 8, wool 8, cotton 6, recycled polyester 5, viscose 4, polyester 3, acrylic 2, elastane 2.
+2. **Price per quality point** `Q = P / M`
+3. **Gap** `G = (Q_w − Q_m) / Q_m × 100%`
+4. **Equity score** `S = max(0, 100 − |G|)`, where 100 means perfectly fair.
+
+*Example:* a women's tee at €25 (100% polyester, M=3, Q=8.33) vs. a men's tee at €20 (100% cotton, M=6, Q=3.33) gives G=150%, so **S=0**.
+`TODO: replace with a real example from the synthetic data.`
+
+The material values are **configuration, not database data**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
+
+The LLM is used **only for matching**. Scoring is plain code, which keeps results explainable and repeatable (ADR: *LLM Matching with Deterministic Scoring*).
+
+---
+
+## Architecture
+
+```
+ Brand user ──► Streamlit frontend ──► FairTag API (FastAPI + orchestrator, 1–3 replicas)
+                                          │        │            │
+                          cache / results │        │ tier?      │ inference
+                                          ▼        ▼            ▼
+                                   ┌───────────┐ ┌──────────────────┐ ┌──────────────────────┐
+                                   │PostgreSQL │ │Carbon Controller │ │ llm-small  (always on)│
+                                   │catalogues │ │GREEN/AMBER/RED   │ │ llm-large  (0 or 1)   │
+                                   │audits     │ └───┬─────────┬────┘ └──────────▲───────────┘
+                                   │reports    │     │         │ level changed   │ scale 0 ↔ 1
+                                   └─────▲─────┘     │         ▼                 │
+                                         │           │   ┌──────────┐            │
+                          PENDING reports│           │   │ Scaler   │────────────┘
+                                         │           │   │ (RBAC)   │   Kubernetes API
+                              ┌──────────┴─────────┐ │   └──────────┘
+                              │ Report CronJob     │◄┘ queue-allowed?
+                              │ (every 5 min)      │
+                              └────────────────────┘
+        Electricity Maps API / simulator ──► Carbon Controller
+        Prometheus (scrapes /metrics) ──► Grafana (dashboards, alerts)
+```
+
+UML diagrams: see [Diagrams](#diagrams).
+
+### Components
+
+| Component | Responsibility | Owner |
+|---|---|---|
+| **Frontend** (Streamlit) | Login via API key, catalogue selection, score view, report view, pending-report status, carbon banner, past audits | Jessica |
+| **FairTag API / Orchestrator** (FastAPI) | Central decision point: cache lookup → carbon tier → route (full report now or queued) | Lucía (skeleton), team |
+| **Carbon Controller** | Grid carbon intensity from Electricity Maps (zone AT) or a simulated signal; decides GREEN / AMBER / RED | Jessica |
+| **Scaler (scaling hook)** | The only component allowed to change `llm-large` through the Kubernetes API: scale it (0 ↔ 1, `POST /scale`) and move it to another zone (`POST /move`); called by the Carbon Controller | Lucía |
+| **Matching agent** | LLM agent (via Ollama, large or small model) that pairs women's/men's products. `TODO: confirm framework (LangGraph?)` | Irena |
+| **Scoring engine** | Deterministic weighted-material formula | Irena |
+| **Report Generator** | Plotly charts, statistics and suggestions (clean grid only) | Jessica |
+| **Report CronJob** | Picks up PENDING reports and processes them when the Carbon Controller allows it | Jessica (script), Lucía (manifest) |
+| **PostgreSQL** | Catalogues, audit results, report queue; persistent volume, so no data is lost on restart (N4) | Irena (schema), Lucía (deployment) |
+| **Ollama** `llm-small` / `llm-large` | `qwen2.5:0.5b` / `llama3.2:3b` (configurable); models cached on a volume | Lucía (deployment) |
+| **Prometheus / Grafana** | System, AI and carbon metrics, alert rules, dashboards provisioned from JSON | Lucía (+ panels from everyone) |
+
+### Carbon-aware policy
+
+From [`carbon/carbon-design.md`](carbon/carbon-design.md). Signal: carbon intensity *I* in gCO₂/kWh, polled every 5 minutes. All values are configurable.
+
+| Level | Condition | Model for requests | `llm-large` replicas | Full reports |
+|---|---|---|---|---|
+| **GREEN** | I < 150 | Large | 1 | Generated immediately; the CronJob processes the queue |
+| **AMBER** | 150 ≤ I ≤ 300 | Small | 1 (stays loaded) | Queued |
+| **RED** | I > 300 | Small | 0 (switched off) | Queued |
+| **Already audited** | any | None | – | Served from the DB cache |
+
+- **Hysteresis:** the level only changes after 2 consecutive readings (10 minutes), to avoid flapping.
+- **Fail-open:** if no signal is available, the level is AMBER.
+- **Maximum waiting time:** a queued report waits at most 24 h; after that it is generated with the small model.
+
+---
+
+## Usage
+
+### For brand users (frontend)
+1. **Log in** to your brand account. You only ever see your own brand's data (N3).
+2. **Select or upload a catalogue** (CSV: product, price, materials, gender).
+3. **Run the audit.** You get one of two results:
+   - **Clean grid:** score and full report with graphs, per-category breakdown and pricing suggestions.
+   - **High-carbon grid:** the score right away, and a "report scheduled for greener energy" status. Come back later to see it.
+4. **Revisit past audits.** They load instantly from the cache.
+
+### For API clients
+| Endpoint | Purpose |
+|---|---|
+| `POST /audits` | Start an audit for a catalogue |
+| `GET /audits/{id}` | Fetch score and status (`complete` / `report_pending`) |
+| `GET /audits/{id}/report` | Fetch the full report, served from cache if it exists |
+| `GET /health` | Liveness/readiness; also returns the deployed version |
+| `GET /metrics` | Prometheus metrics |
+
+`TODO: the /audits routes are planned; align with the OpenAPI spec once the team freezes it.`
+
+### Operations (DevOps)
+- **Containerised** with Docker (one image per service in `services/`) and deployed to **Kubernetes (minikube)** with the Helm chart [`charts/fairtag`](../charts/fairtag).
+- **CI/CD with GitHub Actions on a self-hosted runner** (our own machine, as in the course example `9-cicd`, ADR-009). If the runner is off, the repository variable `RUNNER=ubuntu-latest` moves CI, PR title and release to GitHub's machines; CD always runs locally.
+  - **CI** ([`ci.yaml`](../.github/workflows/ci.yaml)) runs on every pull request. It checks lint, all tests with a **≥ 90 % coverage gate**, the Helm chart, the alert rules and the Docker builds. [`scripts/ci_local.sh`](../scripts/ci_local.sh) runs the same checks without GitHub.
+  - **PR title** ([`pr-title.yaml`](../.github/workflows/pr-title.yaml)) checks that the pull request title follows Conventional Commits, and re-runs when the title is edited. Commits inside a PR can have any name. Branch protection on `main` requires both "CI passed" and "PR title".
+  - **Release** ([`release.yaml`](../.github/workflows/release.yaml)) runs on merge to `main` (squash merge only). The version comes from the PR title that became the commit on `main` (`fix` → patch, `feat` → minor, breaking → major), and the workflow creates a tag and a GitHub Release.
+  - **CD** ([`cd.yaml`](../.github/workflows/cd.yaml)) runs on the self-hosted runner on the minikube laptop. It builds the images with the version tag, runs `helm upgrade --atomic`, then a smoke test with automatic rollback. It reaches the services through `kubectl proxy` ([`scripts/with_proxy.sh`](../scripts/with_proxy.sh)), so it works on macOS too.
+  - **Carbon-aware CD:** on a RED grid the deploy is deferred and retried hourly. Heavy jobs (AI evaluation) only run on GREEN. CodeCarbon measures the CO₂ of every CI test run.
+- **Dynamic behaviour:** when the level turns RED, the Carbon Controller calls the scaler, which scales `llm-large` to 0 replicas; requests use `llm-small`. The model stays cached on its volume, so switching back on does not re-download it. The DB stays on a persistent volume and does **not** move.
+- **Zone switch** (multi-node minikube, `zones.enabled=true`, ADR-016): every extra node stands for one country (`zone=AT`, `zone=NO`, ...). When another zone is clearly greener, the Carbon Controller calls `POST /move` and the scaler sets `llm-large`'s nodeSelector to that zone. With a rolling update, the old pod keeps serving until the new one is Ready. Each zone node keeps its own model cache, so moving back to a zone doesn't download the model again. Everything else stays on the core node.
+- **Availability during switches:** rolling updates with readiness probes and `maxUnavailable: 0` keep the API up during redeployments, and `llm-small` keeps serving while `llm-large` is off. First manual run (23.11.2026, single node, MacBook Intel): after RED the API kept answering; after GREEN `llm-large` was Ready again in about 10 s (model from the cache). The full N8 measurement is still `TODO`.
+- **Security:** no secrets in the repo (passwords and tokens are Kubernetes Secrets), non-root containers, and only the scaler gets Kubernetes API rights, limited to `llm-large` (N3).
+
+### Observability
+Prometheus scrapes every pod annotated with `prometheus.io/scrape`. Grafana loads all dashboards from [`charts/fairtag/dashboards/`](../charts/fairtag/dashboards).
+- **System** (`system-health.json`): services up/down, firing alerts, request rate, latency p50/p95, 5xx ratio, `llm-large` replicas vs. carbon level, scale requests, report queue
+- **AI** (`TODO: ai.json`): matching duration, matched-pair count, model in use (large/small), score distribution
+- **Carbon** (`TODO: carbon.json`): current grid intensity, **gCO₂e per audit** (measured with CodeCarbon), CO₂ saved by caching and deferral
+
+**Alert rules** ([`alert-rules.yml`](../charts/fairtag/files/prometheus/alert-rules.yml)): HighApiLatency (p95 > 2 s for 5 min), HighApiErrorRate (> 5 % 5xx), ReportQueueGrowing, PendingReportTooOld (> 24 h), ServiceDown, ScalerErrors.
+
+---
+
+## Non-functional targets (SLOs)
+
+| Goal | Target |
+|---|---|
+| Reproducibility | 100% identical scores on repeated runs (N1) |
+| Scalability | Catalogues up to 10,000 products; API/analysis 1–3 replicas (N2) |
+| Dependability | 0 lost catalogues after restarts (N4) |
+| Availability | API ≥ 99 % at every carbon level (S1); saved reports p95 < 2 s (S2); new score p95 < 2 min (S3) |
+| Full report | < 5 min on GREEN; ≤ 24 h on AMBER/RED (S4) |
+| Matching quality | F1 ≥ 0.95 with the large model, ≥ 0.90 with the small model (S5) |
+| Reconfiguration | ≤ 15 min after a level change (10 min hysteresis + 5 min scaling) (S6) |
+| Energy | CO₂ measured per audit; non-urgent work deferred above the threshold; ≥ 30 % less CO₂ than an always-large baseline over a simulated day |
+
+---
+
+## Sustainability results
+
+`TODO: fill in with real measurements for the final submission`
+
+| Scenario | gCO₂e / audit | Latency |
+|---|---|---|
+| Clean grid, large LLM, full report | | |
+| Dirty grid, small LLM, score only | | |
+| Cache hit | | |
+| Redeployment switch time | | |
+
+---
+
+## Getting started
+
+### Local (Docker Compose)
+```bash
+git clone https://github.com/IMC-UAS-Krems/ACC26-FairTag
+cd ACC26-FairTag
+docker compose up --build                  # postgres, small LLM, carbon, scaler (dry-run), api
+docker compose --profile large up --build  # also the large LLM (~4 GB RAM)
+curl localhost:8000/health
+```
+
+### Kubernetes (minikube + Helm)
+```bash
+minikube start --cpus 4 --memory 8g
+minikube addons enable metrics-server
+eval $(minikube docker-env)
+for s in api carbon scaler; do docker build -t fairtag-$s:0.0.0-dev services/$s; done
+helm upgrade --install fairtag charts/fairtag -n fairtag --create-namespace \
+  --set secrets.postgresPassword=<choose one>
+kubectl get pods -n fairtag -w
+```
+
+The first start takes 5–10 minutes because Ollama downloads both models (about 2.5 GB). After that they come from the volume. Keep the Postgres password: put it in a git-ignored `charts/fairtag/values.local.yaml` and use `-f charts/fairtag/values.local.yaml` instead of `--set`.
+
+**Open the services.** On macOS with minikube's Docker driver, the minikube IP is not reachable from the Mac, so run [`scripts/open_ports.sh`](../scripts/open_ports.sh) (Ctrl+C to stop) and use `localhost`. On Linux the NodePorts work directly.
+
+| What | macOS (`scripts/open_ports.sh`) | Linux (NodePort) |
+|---|---|---|
+| API health / docs | `http://localhost:8000/health`, `/docs` | `http://$(minikube ip):30080` |
+| Carbon status | `http://localhost:8001/carbon/status` | `http://$(minikube ip):30081` |
+| Prometheus (alerts at `/alerts`) | `http://localhost:9090` | `http://$(minikube ip):30900` |
+| Grafana (user `admin`) | `http://localhost:3000` | `http://$(minikube ip):32000` |
+
+Grafana password: `kubectl get secret fairtag-secrets -n fairtag -o jsonpath='{.data.GRAFANA_ADMIN_PASSWORD}' | base64 -d`
+
+**Toggle the simulated carbon signal** (demo, with `scripts/open_ports.sh` running):
+```bash
+# RED -> llm-large is switched off
+curl -X POST localhost:8001/carbon/simulate -H 'Content-Type: application/json' -d '{"intensity": 400}'
+# GREEN -> llm-large is switched back on
+curl -X POST localhost:8001/carbon/simulate -H 'Content-Type: application/json' -d '{"intensity": 80}'
+kubectl get pods -n fairtag -w   # watch llm-large disappear and come back
+```
+
+**Stop / resume:** `minikube stop` frees the memory; `minikube start` resumes with models, database and passwords kept.
+
+**Tools on macOS without Homebrew:** Docker Desktop (installer from docker.com) puts `docker` in `~/.docker/bin`. minikube, kubectl and Helm can be downloaded as single binaries into `~/.local/bin`. Put `~/.local/bin` first in your `PATH`, so you use the `kubectl` that matches the cluster and not the one Docker Desktop installs.
+
+### Kubernetes with zones (zone switch demo)
+```bash
+minikube delete                              # the zone setup needs a fresh cluster
+ZONES="AT NO" MEMORY=4g scripts/minikube_zones.sh
+# then run the eval/docker build/helm commands the script prints (they include --set zones.enabled=true)
+kubectl get pods -n fairtag -o wide -l app=llm-large -w   # watch llm-large change node
+```
+One core node runs everything except `llm-large`; each zone node needs room for `llm-large` (about 2.5 GiB). With `ZONES="AT NO PL"` you get 4 nodes.
+
+### Development
+```bash
+scripts/ci_local.sh                                   # all CI checks locally (lint, tests >= 90 %, Helm, alert rules, Docker builds)
+scripts/ci_local.sh "feat(api): add audit endpoint"   # ... plus the PR title check
+```
+Or just the Python part: `pip install --only-binary=cryptography -r requirements-dev.txt`, then `ruff check . && ruff format --check . && pytest --cov`.
+**PR titles** follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat: ...`, `fix: ...`, `docs: ...`), because the release version is computed from them; you can fix a title on GitHub and the check re-runs. Commits inside a PR can be named freely. Merge with **"Squash and merge"**, so the title becomes the commit on `main`.
+
+---
+
+## Architecture decisions
+One file per decision in [`adr/`](adr/), all in the same format: context, options, decision, trade-offs (including sustainability) and consequences.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [ADR-001](adr/ADR-001-carbon-policy.md) | Carbon policy with three levels (GREEN / AMBER / RED) | Proposed |
+| [ADR-002](adr/ADR-002-model-tiering-and-scaling.md) | Model tiering and scaling of the large model (replaces the Checkpoint 1 "Carbon-aware model tiering") | Proposed |
+| [ADR-003](adr/ADR-003-central-orchestrator-energy-policy.md) | Central orchestrator with an energy policy | Accepted (Checkpoint 1) |
+| [ADR-004](adr/ADR-004-audit-result-caching.md) | Cache audit results in the database | Accepted (Checkpoint 1) |
+| [ADR-005](adr/ADR-005-llm-matching-deterministic-scoring.md) | LLM for matching, fixed formula for scoring | Accepted (Checkpoint 1) |
+| [ADR-006](adr/ADR-006-preloaded-synthetic-catalogues.md) | Preloaded synthetic catalogues | Accepted (Checkpoint 1) |
+| [ADR-007](adr/ADR-007-containers-kubernetes-helm.md) | Containers on Kubernetes (minikube), deployed with Helm | Proposed |
+| [ADR-008](adr/ADR-008-scaling-hook-least-privilege.md) | Separate scaling hook with least-privilege RBAC | Proposed |
+| [ADR-009](adr/ADR-009-cicd-github-actions.md) | CI/CD with GitHub Actions on a self-hosted runner | Proposed |
+| [ADR-010](adr/ADR-010-semantic-versioning-conventional-commits.md) | Version numbers from Conventional Commits | Proposed |
+| [ADR-011](adr/ADR-011-coverage-gate-branch-protection.md) | 90 % test coverage required to merge into main | Proposed |
+| [ADR-012](adr/ADR-012-carbon-aware-deployment-gate.md) | Carbon-aware gate in the deployment pipeline | Proposed |
+| [ADR-013](adr/ADR-013-monitoring-prometheus-grafana.md) | Monitoring with Prometheus and Grafana, provisioned from the repository | Proposed |
+| [ADR-014](adr/ADR-014-persistent-volumes.md) | Persistent volumes for the database and the model cache | Proposed |
+| [ADR-015](adr/ADR-015-material-weights-in-config.md) | Material weights as configuration, not a database table | Accepted |
+| [ADR-016](adr/ADR-016-zone-switch-infrastructure.md) | Infrastructure for moving the large model between zones | Proposed |
+
+`TODO: API-key authentication (Lucía), Electricity Maps + fallback, frontend stack and report generation (Jessica), database/storage design (Irena). ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
 
 ## Diagrams
-- [Component diagram](diagrams/component/component_diagram.png)
-- [Use case diagram](diagrams/use%20case/use_case_diagram.png)
-- [Sequence diagram 1](diagrams/sequence/sequence_diagram1.png)
-- [Sequence diagram 2](diagrams/sequence/sequence_diagram2.png)
+PlantUML sources (`.puml`) are the reference. The PNGs of the first four are from Checkpoint 1 and still need to be re-rendered after the 23.11.2026 update (`TODO`).
+
+| Diagram | Source | Image |
+|---|---|---|
+| Component diagram | [component_diagram.puml](diagrams/component/component_diagram.puml) | [PNG](diagrams/component/component_diagram.png) (outdated) |
+| Use case diagram | [use_case_diagram.puml](diagrams/use%20case/use_case_diagram.puml) | [PNG](diagrams/use%20case/use_case_diagram.png) (outdated) |
+| Sequence: request audit report | [sequence_diagram1.puml](diagrams/sequence/sequence_diagram1.puml) | [PNG](diagrams/sequence/sequence_diagram1.png) (outdated) |
+| Sequence: process queued reports | [sequence_diagram2.puml](diagrams/sequence/sequence_diagram2.puml) | [PNG](diagrams/sequence/sequence_diagram2.png) (outdated) |
+| Deployment diagram | [deployment_diagram.puml](diagrams/deployment/deployment_diagram.puml) | `TODO` |
+| Sequence: deploy new version | [sequence_deploy_new_version.puml](diagrams/sequence/sequence_deploy_new_version.puml) | `TODO` |
+| Sequence: monitoring alert | [sequence_monitoring_alert.puml](diagrams/sequence/sequence_monitoring_alert.puml) | `TODO` |
+
+---
+
+## Team members
+- Jessica Iozo
+- Lucía Belén Obregón
+- Irena Shaleva
+
+## Work division
+
+### Jessica Iozo: Carbon-aware behaviour and presentation layer
+- Define the carbon policy: thresholds, and what changes at each signal level (small/large LLM, report now vs. queued, replica count)
+- Build the Carbon Controller and its interfaces, including `GET /carbon/status` (intensity, active tier, mode)
+- Integrate Electricity Maps with a simulated-signal fallback
+- Write the CronJob script that processes queued reports when the grid is clean
+- Instrument with CodeCarbon and produce the gCO₂e-per-audit results table (clean / dirty / cache hit / switch)
+- Define the SLOs that must hold during adaptation
+- Write the sustainability trade-offs section
+- Build the simulation harness and live demo script
+- Define the carbon metrics and carbon Grafana panels
+- Build the report generator (Plotly charts and suggestions only; B handles storage and serving)
+- Build the Streamlit frontend: login via API key, catalogue selection, score view, report view, pending-report status, carbon banner, past audits
+- Draft the C4 context/container diagram and the requirements traceability table
+- ADRs: carbon policy, model tiering, Electricity Maps + fallback, frontend stack, report generation
+- Diagrams: carbon class diagram; sequences "Carbon-driven reconfiguration" and "Process queued reports"
+- Own tests
+
+### Lucía Obregón: Infrastructure, operations and reliability
+- Build the thin FastAPI orchestrator skeleton (stub routes following the OpenAPI spec) in week one
+- Own the Main Orchestrator (`services/api/src/fairtag/orchestrator.py`): connects cache, carbon tier, matching, scoring and report generation (sequence diagrams 1 and 2)
+- Add API-key auth, with keys as K8s Secrets
+- Build report storage and serving (`GET /audits/{id}/report`, from a volume or the DB)
+- Write the Kubernetes manifests (deployments, services, persistent volume for the DB, CronJob manifest)
+- Write the Dockerfiles, Helm chart and a docker compose setup for local development
+- Set up CI/CD with GitHub Actions (test → build → deploy), wiring in everyone's tests
+- Implement the scaling/redeployment hook with RBAC (the endpoint A's controller calls)
+- Measure availability and switch time during redeployment (N8): request success rate and downtime while the workload moves
+- Run a load and scalability test (N2): catalogues up to 10,000 products, 1–3 replicas, latency under load (e.g. Locust or k6)
+- Set up Prometheus and Grafana: system-health panels, and provisioning of everyone's panels from JSON
+- Write Prometheus alert rules: high latency, growing queue, pending reports too old
+- Ensure DB persistence and test that no catalogues are lost after restarts (N4)
+- Apply security basics: Secrets, non-root containers, no secrets in the repo (N3)
+- ADRs: Kubernetes, CI/CD, monitoring, auth
+- Diagrams: deployment diagram; sequences "Deploy new version" and "Monitoring alert"
+- Own tests
+- Stretch goal (only if time allows): infrastructure-level carbon estimate (Kepler or Cloud Carbon Footprint) to complement A's CodeCarbon numbers
+
+### Irena Shaleva: Data and AI agent
+- Generate synthetic catalogues from the small real dataset
+- Build the named matching agent (internal steps visible) with large and small LLM via Ollama, with the model tier exposed as a parameter
+- Build the deterministic scoring service with determinism tests (N1)
+- Design the database and justify each store
+- Implement the cache layer (existing audits are never recomputed)
+- Emit AI metrics (matching confidence, duration, model used, score distribution) and define the AI Grafana panels
+- Publish a sample JSON of a score and pair list early, so A can build the report and frontend against it
+- ADRs: data generation, LLM matching with deterministic scoring, storage
+- Diagrams: domain-model class diagram; sequences "Request audit report" and "Retrieve cached report"
+- Own tests
+
+### Shared
+- Freeze the interfaces in the first days: OpenAPI spec, metric names, scale endpoint, model-tier parameter, `/carbon/status`, and the score/pair JSON format
+- Split the written report, README and slides by section, with A integrating
+- Rehearse: each person walks through another person's sequence diagram
+
+> **Timing note:** B's load test and availability measurement need a working deployment, so they land in the last days before the feature freeze. Start the alert rules and persistence test early, and leave the measurements until the skeleton and C's scoring are running on K8s.

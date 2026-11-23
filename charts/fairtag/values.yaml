@@ -1,0 +1,131 @@
+# Default values for the FairTag chart. Everything that differs between
+# environments or experiments is set here, never hard-coded in templates.
+#
+# Install / upgrade (local minikube):
+#   helm upgrade --install fairtag charts/fairtag -n fairtag --create-namespace \
+#     --set secrets.postgresPassword=<password>
+
+# Our own images. They are built inside minikube's Docker daemon
+# (eval $(minikube docker-env)), so Kubernetes must never try to pull them.
+image:
+  apiRepository: fairtag-api
+  carbonRepository: fairtag-carbon
+  scalerRepository: fairtag-scaler
+  tag: "" # empty = Chart.appVersion; CD sets the release version
+  pullPolicy: Never
+
+# Not committed: pass with --set (CD reads it from a GitHub Actions secret) or
+# from a git-ignored values file (charts/fairtag/values.local.yaml).
+secrets:
+  postgresUser: fairtag
+  postgresPassword: "" # required
+  scalerToken: "" # optional: empty = generated on first install and kept
+
+# Shared, non-secret configuration -> ConfigMap fairtag-config
+config:
+  httpTimeoutS: "5"
+
+postgres:
+  image: postgres:16-alpine
+  database: fairtag
+  storage: 1Gi # PVC: data survives restarts (N4)
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 500m, memory: 512Mi }
+
+ollama:
+  image: ollama/ollama:0.5.4
+  keepAlive: 24h # keep the model loaded in memory between requests
+
+# One Deployment + Service + model-cache PVC is generated per tier.
+llm:
+  small:
+    model: qwen2.5:0.5b
+    replicas: 1 # always on: serves AMBER/RED and keeps the API usable
+    storage: 2Gi
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { cpu: "2", memory: 2Gi }
+  large:
+    model: llama3.2:3b
+    movable: true # may be moved between zones (see `zones` below)
+    # replicas intentionally NOT set: the Carbon Controller (through the scaler
+    # hook) owns it; Helm leaves a field alone that the chart doesn't render.
+    storage: 5Gi
+    resources:
+      requests: { cpu: "1", memory: 2560Mi }
+      limits: { cpu: "3", memory: 4Gi }
+
+# Zone switch (docs/carbon/carbon-design.md, section 5): in a multi-node minikube
+# every node stands for one country (node label `zone=AT`, ...). The Carbon
+# Controller decides where llm-large should run and calls POST /move on the
+# scaler, which changes llm-large's nodeSelector. Set up the nodes with
+# scripts/minikube_zones.sh, then install with --set zones.enabled=true.
+zones:
+  enabled: false
+  label: zone # node label key, as in carbon-design.md
+  # Must match the node labels. Keep the quotes: in YAML an unquoted NO means "false".
+  names: ["AT", "NO", "PL"]
+  initial: "AT" # where llm-large starts (preferred, until the first move)
+  # Stateful pods with a node-local volume (postgres, llm-small) stay on this
+  # node, so their data never ends up on another node.
+  coreNode: minikube
+  # The model cache of movable tiers is a folder on each zone node instead of a
+  # PersistentVolume (a PV is tied to one node). The model is downloaded once
+  # per zone; later moves reuse it. minikube keeps /data across restarts.
+  modelCachePath: /data/fairtag/ollama
+
+carbon:
+  nodePort: 30081 # demo: POST /carbon/simulate from the laptop
+  greenBelow: "150" # gCO2/kWh, docs/carbon/carbon-design.md
+  redAbove: "300"
+  simulatedIntensity: "200"
+  resources:
+    requests: { cpu: 50m, memory: 96Mi }
+    limits: { cpu: 250m, memory: 192Mi }
+
+scaler:
+  # The only deployments the hook may scale, and the maximum replicas.
+  # RBAC is generated from this same list (least privilege).
+  allowedDeployments: [llm-large]
+  maxReplicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 96Mi }
+    limits: { cpu: 250m, memory: 192Mi }
+
+api:
+  nodePort: 30080
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 384Mi }
+  autoscaling: # N2: 1..3 replicas. Needs: minikube addons enable metrics-server
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 3
+    targetCPUUtilization: 70
+
+worker:
+  schedule: "*/5 * * * *" # same rhythm as the carbon signal polling
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 384Mi }
+
+# Observability (same images/ports as the course example 5-kafka-grafana).
+monitoring:
+  enabled: true
+  prometheus:
+    image: prom/prometheus:v2.45.0
+    nodePort: 30900 # http://$(minikube ip):30900  (alerts: /alerts)
+    scrapeInterval: 5s
+    evaluationInterval: 15s
+    retention: 7d
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { cpu: 500m, memory: 512Mi }
+  grafana:
+    image: grafana/grafana:10.4.2
+    nodePort: 32000 # http://$(minikube ip):32000  user: admin
+    adminPassword: "" # empty = generated on first install and kept (see config.yaml)
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { cpu: 250m, memory: 256Mi }

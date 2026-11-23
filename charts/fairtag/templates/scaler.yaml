@@ -1,0 +1,111 @@
+# Scaling/redeployment hook (Person B). The only pod with Kubernetes API
+# credentials, and they only allow reading and scaling the allow-listed
+# deployments (default: llm-large). Called by the Carbon Controller.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: scaler
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: scaler
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+rules:
+  # read spec.replicas / status / nodeSelector (GET /scale/{deployment}).
+  # With zones enabled also "patch": POST /move changes the nodeSelector.
+  # RBAC can't limit a patch to one field; the scaler code only ever sends
+  # the nodeSelector (see backends.py), and only for these deployments.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: {{ toJson .Values.scaler.allowedDeployments }}
+    verbs: {{ if .Values.zones.enabled }}["get", "patch"]{{ else }}["get"]{{ end }}
+  # change the replica count, nothing else (no image, env, delete, ...)
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: {{ toJson .Values.scaler.allowedDeployments }}
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: scaler
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: scaler
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: scaler
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scaler
+  labels:
+    app: scaler
+    {{- include "fairtag.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: scaler
+  template:
+    metadata:
+      labels:
+        app: scaler
+      annotations:
+        {{- include "fairtag.podAnnotations" . | nindent 8 }}
+    spec:
+      serviceAccountName: scaler
+      {{- include "fairtag.podDefaults" . | nindent 6 }}
+      containers:
+        - name: scaler
+          image: "{{ .Values.image.scalerRepository }}:{{ include "fairtag.tag" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: 8000
+          env:
+            - name: SCALER_BACKEND
+              value: kubernetes
+            - name: POD_NAMESPACE # downward API: the namespace this pod runs in
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: SCALER_ALLOWED
+              value: {{ join "," .Values.scaler.allowedDeployments | quote }}
+            - name: SCALER_MAX_REPLICAS
+              value: {{ .Values.scaler.maxReplicas | quote }}
+            # empty = POST /move disabled (single-node cluster)
+            - name: SCALER_ZONES
+              value: {{ if .Values.zones.enabled }}{{ join "," .Values.zones.names | quote }}{{ else }}""{{ end }}
+            - name: SCALER_ZONE_LABEL
+              value: {{ .Values.zones.label | quote }}
+            - name: SCALER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: fairtag-secrets
+                  key: SCALER_TOKEN
+          {{- include "fairtag.httpProbes" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.scaler.resources | nindent 12 }}
+---
+# ClusterIP only: reachable inside the cluster, never from outside.
+apiVersion: v1
+kind: Service
+metadata:
+  name: scaler
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: scaler
+  ports:
+    - port: 8000
+      targetPort: 8000

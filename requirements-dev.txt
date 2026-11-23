@@ -1,0 +1,7 @@
+-r services/api/requirements.txt
+-r services/carbon/requirements.txt
+-r services/scaler/requirements.txt
+pytest==8.3.4
+pytest-cov==6.0.0
+ruff==0.8.4
+kubernetes-validate==1.37.0 # Kubernetes schema check of the rendered Helm chart

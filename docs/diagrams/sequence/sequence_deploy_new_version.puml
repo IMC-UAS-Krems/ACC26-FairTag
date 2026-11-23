@@ -1,0 +1,67 @@
+@startuml sequence_deploy_new_version
+title Deploy new version (CI/CD)
+autonumber
+
+actor Developer
+participant "GitHub" as GitHub
+participant "CI\n(self-hosted runner)" as CI
+participant "Release job\n(next_version.py, self-hosted)" as Release
+participant "CD\n(self-hosted runner)" as CD
+participant "Carbon Controller" as Carbon
+participant "Docker\n(minikube daemon)" as Docker
+participant "Helm" as Helm
+participant "Kubernetes" as K8s
+participant "fairtag-api\n(new pods)" as NewPod
+
+Developer -> GitHub : open PR, title in Conventional Commits format\n(fix: / feat: / feat!:); commits inside can have any name
+GitHub -> CI : trigger on pull_request
+CI -> CI : PR title check (separate workflow, re-runs on title edits)
+CI -> CI : ruff lint
+CI -> CI : pytest (all services) + coverage
+CI -> CI : docker build (smoke test, no push)
+
+alt coverage < 90 %, bad PR title or any check fails
+    CI --> GitHub : status check FAILED
+    GitHub --> Developer : merge blocked (branch protection on main)
+else all checks pass
+    CI --> GitHub : status check PASSED
+    Developer -> GitHub : "Squash and merge" (PR title = one commit on main)
+    GitHub -> Release : trigger on push to main
+    Release -> Release : analyse commits since last tag (= PR titles)\nfix -> patch, feat -> minor, breaking -> major
+
+    alt no fix/feat/breaking commits
+        Release --> GitHub : no new version, nothing to deploy
+    else new version X.Y.Z
+        Release -> GitHub : create tag vX.Y.Z + GitHub Release (changelog)
+        Release -> CD : start deploy job (version = X.Y.Z)
+
+        CD -> Carbon : GET /carbon/status (via kubectl proxy)
+        Carbon --> CD : level (GREEN / AMBER / RED)
+
+        alt level RED and not forced
+            CD --> GitHub : deploy deferred (scheduled retry later)
+        else GREEN / AMBER, or manual force
+            CD -> Docker : build fairtag-api / -carbon / -scaler :X.Y.Z
+            Docker --> CD : images available inside minikube
+            CD -> Helm : helm upgrade --install --atomic fairtag charts/fairtag\n--set image.tag=X.Y.Z --set secrets.postgresPassword=***
+            Helm -> K8s : apply rendered manifests (revision N+1)
+            K8s -> NewPod : start pod with image X.Y.Z (maxSurge 1)
+            loop until Ready
+                K8s -> NewPod : readinessProbe GET /health
+            end
+            K8s -> K8s : terminate old pod (maxUnavailable 0:\nno downtime)
+            CD -> K8s : kubectl rollout status deployment/fairtag-api
+            CD -> NewPod : smoke test GET /health (via kubectl proxy)
+            NewPod --> CD : {"status": "ok", "version": "X.Y.Z"}
+
+            alt smoke test fails or wrong version
+                CD -> Helm : helm rollback fairtag (revision N)
+                Helm -> K8s : restore previous version
+                CD --> GitHub : deploy FAILED, rolled back
+            else smoke test OK
+                CD --> GitHub : deploy SUCCEEDED (vX.Y.Z running)
+            end
+        end
+    end
+end
+@enduml

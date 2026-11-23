@@ -1,0 +1,190 @@
+# CD: deploy a released version to the local minikube cluster with Helm.
+# Runs on the self-hosted runner (the laptop that runs minikube), as in the
+# course example 9-cicd. Carbon-aware: on a RED grid the deploy is deferred and
+# the hourly scheduled run retries it.
+#
+# Runner requirements: docker, minikube (running), kubectl, helm, python3, curl.
+# On the Mac used for development these live in ~/.docker/bin and ~/.local/bin:
+# add both to the runner's PATH (actions-runner/.path) before starting it.
+# Repository secret required: POSTGRES_PASSWORD (must stay the same: Postgres
+# only reads it when the volume is first initialised).
+name: CD
+
+on:
+  workflow_call: # from release.yaml after a new version
+    inputs:
+      version:
+        type: string
+        required: true
+      force:
+        type: boolean
+        default: false
+  workflow_dispatch: # manual: redeploy / urgent fix
+    inputs:
+      version:
+        description: "Version to deploy, e.g. 1.4.0 (empty = latest release)"
+        required: false
+        default: ""
+      force:
+        description: "Ignore the carbon level (urgent fixes only)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 * * * *" # hourly: retry a deploy that was deferred on a RED grid
+
+concurrency:
+  group: deploy-minikube
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  carbon-gate:
+    name: Carbon gate
+    runs-on: self-hosted
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      skip: ${{ steps.version.outputs.skip }}
+      level: ${{ steps.gate.outputs.level }}
+      deploy: ${{ steps.gate.outputs.deploy }}
+      heavy: ${{ steps.gate.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags, to find the latest release
+      - name: Resolve version
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          V="$REQUESTED"
+          if [ -z "$V" ]; then
+            V=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1 | sed 's/^v//')
+          fi
+          if [ -z "$V" ]; then
+            echo "No release yet, nothing to deploy."; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          # Scheduled retry: only act if the cluster is not already running this version.
+          # Services are reached through kubectl proxy (scripts/with_proxy.sh): works on Mac and Linux.
+          RUNNING=$(scripts/with_proxy.sh bash -c 'curl -fsS --max-time 5 "$FAIRTAG_API_URL/health"' 2>/dev/null \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version",""))' 2>/dev/null || true)
+          echo "latest=$V running=${RUNNING:-none}"
+          if [ "$EVENT" = "schedule" ] && [ "$RUNNING" = "$V" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Ask the Carbon Controller
+        id: gate
+        if: steps.version.outputs.skip != 'true'
+        env:
+          FORCE: ${{ inputs.force && 'true' || 'false' }}
+        run: >
+          scripts/with_proxy.sh bash -c
+          'python3 scripts/carbon_gate.py --url "$FAIRTAG_CARBON_URL" --force "$FORCE"'
+
+  deploy:
+    name: Deploy v${{ needs.carbon-gate.outputs.version }}
+    needs: carbon-gate
+    if: needs.carbon-gate.outputs.skip != 'true' && needs.carbon-gate.outputs.deploy == 'true'
+    runs-on: self-hosted
+    env:
+      VERSION: ${{ needs.carbon-gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.carbon-gate.outputs.version }} # exactly the released code
+
+      # Each step is a new shell, so minikube's docker-env must be set in the same step.
+      - name: Build images inside minikube (tag = version)
+        run: |
+          eval $(minikube docker-env)
+          for s in api carbon scaler; do
+            docker build -t "fairtag-$s:$VERSION" --build-arg APP_VERSION="$VERSION" "services/$s"
+          done
+
+      # --atomic: waits until everything is Ready and automatically rolls back if not.
+      - name: Helm upgrade
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+        run: |
+          helm upgrade --install fairtag charts/fairtag \
+            --namespace fairtag --create-namespace \
+            --set image.tag="$VERSION" \
+            --set secrets.postgresPassword="$POSTGRES_PASSWORD" \
+            --atomic --timeout 20m
+
+      - name: Smoke test (new version answers on /health)
+        id: smoke
+        run: |
+          scripts/with_proxy.sh bash -c '
+            for i in $(seq 1 30); do
+              BODY=$(curl -fsS --max-time 5 "$FAIRTAG_API_URL/health" || true)
+              if echo "$BODY" | grep -q "\"version\":\"$VERSION\""; then
+                echo "OK: $BODY"; exit 0
+              fi
+              sleep 2
+            done
+            echo "::error::/health did not report version $VERSION (last answer: $BODY)"; exit 1'
+
+      # Only when the smoke test failed: if helm --atomic failed it already rolled back.
+      - name: Roll back to the previous release
+        if: failure() && steps.smoke.outcome == 'failure'
+        run: |
+          helm rollback fairtag --namespace fairtag --wait
+          echo "Smoke test failed, **rolled back** to the previous release." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Deployment summary
+        if: success()
+        run: |
+          {
+            echo "### Deployed v$VERSION"
+            echo '```'
+            helm history fairtag --namespace fairtag --max 5
+            kubectl get pods --namespace fairtag
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cleanup old images in minikube
+        if: always()
+        run: |
+          eval $(minikube docker-env)
+          docker image prune -f
+
+  deferred:
+    name: Deploy deferred (high-carbon grid)
+    needs: carbon-gate
+    if: needs.carbon-gate.outputs.skip != 'true' && needs.carbon-gate.outputs.deploy == 'false'
+    runs-on: self-hosted
+    steps:
+      - run: |
+          echo "### Deploy of v${{ needs.carbon-gate.outputs.version }} deferred" >> "$GITHUB_STEP_SUMMARY"
+          echo "Grid level is **${{ needs.carbon-gate.outputs.level }}**. The hourly scheduled run retries; use 'Run workflow' with force for urgent fixes." >> "$GITHUB_STEP_SUMMARY"
+
+  # Heavy job: only on a GREEN grid (or forced). Runs the AI evaluation suite
+  # against the deployed models once it exists (tests/ai_eval, Person C).
+  ai-eval:
+    name: AI evaluation (GREEN only)
+    needs: [carbon-gate, deploy]
+    if: needs.deploy.result == 'success' && needs.carbon-gate.outputs.heavy == 'true'
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.carbon-gate.outputs.version }}
+      - name: Run AI evaluation
+        run: |
+          if [ ! -d tests/ai_eval ]; then
+            echo "No AI evaluation suite yet (tests/ai_eval)."; exit 0
+          fi
+          python3 -m venv .venv
+          .venv/bin/pip install -q --only-binary=cryptography -r requirements-dev.txt
+          # -o addopts= : clear the default "--ignore=tests/ai_eval" from pyproject.toml
+          # The suite reads the deployed API's base URL from FAIRTAG_API_URL.
+          scripts/with_proxy.sh .venv/bin/pytest -o addopts= tests/ai_eval -v
+      - name: Cleanup
+        if: always()
+        run: rm -rf .venv

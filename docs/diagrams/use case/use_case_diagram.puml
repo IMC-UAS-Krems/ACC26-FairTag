@@ -1,5 +1,4 @@
-
-@startuml
+@startuml use_case_diagram
 left to right direction
 
 skinparam packageStyle rectangle
@@ -15,9 +14,12 @@ skinparam actor {
 actor "Analyst" as Analyst
 actor "Cron Job Scheduler" as Scheduler
 actor "Carbon Intensity API" as CarbonAPI
+actor "Developer" as Developer
+actor "Operator" as Operator
 
 rectangle "FairTag System" {
 
+  usecase "Log in with API key" as Login
   usecase "Analyse Brand" as Analyse
   usecase "Retrieve Analysis\nor Report" as Retrieve
 
@@ -31,10 +33,17 @@ rectangle "FairTag System" {
   usecase "Generate Graphs\nand Export Report" as Graphs
 
   usecase "Process Pending\nReports" as Pending
+
+  usecase "Reconfigure for\nCarbon Level\n(switch / move large model)" as Reconfigure
+
+  usecase "Deploy New Version" as Deploy
+  usecase "Monitor System\nand Alerts" as Monitor
 }
 
 Analyst --> Analyse
 Analyst --> Retrieve
+Analyse ..> Login : <<include>>
+Retrieve ..> Login : <<include>>
 
 Analyse ..> Check : <<include>>
 Analyse ..> Carbon : <<include>>
@@ -50,6 +59,12 @@ Pending ..> Carbon : <<include>>
 Pending ..> FullReport : <<include>>
 
 CarbonAPI --> Carbon
+CarbonAPI --> Reconfigure
+Reconfigure ..> Carbon : <<include>>
+
+Developer --> Deploy
+Deploy ..> Carbon : <<include>>
+Operator --> Monitor
 
 note right of FullReport
   Full report is generated when
@@ -60,6 +75,18 @@ note right of Pending
   Uses previously saved matching
   results and scores. Matching
   and scoring are not repeated.
+end note
+
+note right of Reconfigure
+  RED: large model switched off.
+  Greener zone: large model moved.
+  The analyst keeps working with
+  the small model meanwhile.
+end note
+
+note right of Deploy
+  CI/CD pipeline: deploy is
+  deferred on a RED grid.
 end note
 
 @enduml

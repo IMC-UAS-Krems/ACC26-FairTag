@@ -1,0 +1,152 @@
+{{- /*
+One Ollama Deployment + Service (+ model cache) per tier in .Values.llm
+(small, large). Service names are llm-small / llm-large.
+
+llm-large is the "dynamically redeployed" workload: the Carbon Controller
+(through the scaler) scales it to 0 when the grid is RED and back to 1
+otherwise, and with zones enabled it moves it to the greenest zone.
+
+Two modes:
+- zones disabled (single node): model cache = PersistentVolumeClaim,
+  strategy Recreate (the volume can only be attached to one pod).
+- zones enabled and tier movable: model cache = folder on each zone node
+  (hostPath), so every zone keeps its own copy and a move does not download
+  the model again; strategy RollingUpdate, so on a move the new pod in the
+  new zone becomes Ready before the old one is stopped.
+The nodeSelector that pins llm-large to a zone is NOT rendered here: it is
+owned by the scaler at runtime, so `helm upgrade` never moves it back.
+*/ -}}
+{{- $z := .Values.zones }}
+{{- range $tier, $m := .Values.llm }}
+{{- $name := printf "llm-%s" $tier }}
+{{- $zoned := and $z.enabled $m.movable }}
+{{- if not $zoned }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-models
+  labels:
+    {{- include "fairtag.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep # don't delete downloaded models on helm uninstall
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: {{ $m.storage }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app: {{ $name }}
+    fairtag/model-tier: {{ $tier }}
+    {{- include "fairtag.labels" $ | nindent 4 }}
+spec:
+  {{- if hasKey $m "replicas" }}
+  replicas: {{ $m.replicas }}
+  {{- end }}
+  # The first start in a zone downloads the model, which can take a while.
+  progressDeadlineSeconds: 1800
+  strategy:
+    {{- if $zoned }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0 # old pod keeps serving until the new zone's pod is Ready
+    {{- else }}
+    type: Recreate # model volume is ReadWriteOnce: never two pods at once
+    {{- end }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+        fairtag/model-tier: {{ $tier }}
+    spec:
+      automountServiceAccountToken: false
+      {{- if $zoned }}
+      affinity:
+        nodeAffinity:
+          # only on nodes that stand for one of our zones
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: {{ $z.label }}
+                    operator: In
+                    values: {{ toJson $z.names }}
+          # start in the initial zone; after the first move the scaler's nodeSelector decides
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: {{ $z.label }}
+                    operator: In
+                    values: [{{ $z.initial | quote }}]
+      {{- else if $z.enabled }}
+      nodeSelector:
+        kubernetes.io/hostname: {{ $z.coreNode }}
+      {{- end }}
+      containers:
+        - name: ollama
+          image: {{ $.Values.ollama.image }}
+          # Ollama doesn't pull models on its own: start the server, wait until it
+          # answers, pull the model (no-op if already in the cache), keep serving.
+          command: ["/bin/sh", "-c"]
+          args:
+            - ollama serve & until ollama list >/dev/null 2>&1; do sleep 1; done;
+              ollama pull "$OLLAMA_MODEL"; wait
+          env:
+            - name: OLLAMA_MODEL
+              value: {{ $m.model | quote }}
+            - name: OLLAMA_KEEP_ALIVE
+              value: {{ $.Values.ollama.keepAlive | quote }}
+          ports:
+            - containerPort: 11434
+          # Ready only once the model is on disk, not just when the server is up.
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "ollama list | grep -q \"$OLLAMA_MODEL\""]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 11434
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+          volumeMounts:
+            - name: models
+              mountPath: /root/.ollama
+      volumes:
+        - name: models
+          {{- if $zoned }}
+          hostPath: # one cache per zone node, survives moves and restarts
+            path: {{ printf "%s/%s" $z.modelCachePath $tier }}
+            type: DirectoryOrCreate
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ $name }}-models
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "fairtag.labels" $ | nindent 4 }}
+spec:
+  selector:
+    app: {{ $name }}
+  ports:
+    - port: 11434
+      targetPort: 11434
+{{- end }}

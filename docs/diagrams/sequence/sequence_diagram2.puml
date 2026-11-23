@@ -1,29 +1,33 @@
-
-@startuml
+@startuml sequence_diagram2
+title Process queued reports
 autonumber
 
-participant "Cron Job Scheduler" as Cron
+participant "Report CronJob\n(Kubernetes, every 5 min)" as Cron
 participant "Main Orchestrator" as Main
 database "Reports DB" as Reports
-participant "Energy Component" as Energy
-participant "Carbon Intensity API" as CarbonAPI
+participant "Carbon Controller" as Carbon
 participant "LLM Orchestrator" as LLMOrch
 participant "Report Insights Generator" as Insights
 participant "LLM Model Router" as ModelRouter
 participant "LLM Model" as LLM
 participant "Report Generator" as ReportGen
 
-Cron -> Main : Process pending reports
-Main -> Reports : Retrieve PENDING analyses
-Reports --> Main : Pending analysis records
+Cron -> Carbon : GET /carbon/queue-allowed
+Carbon --> Cron : {"allowed": true/false, "reason": ...}
+note right of Carbon
+  allowed = level GREEN, or a report has
+  waited 24 h (then the small model is used).
+  Controller unreachable = not allowed (AMBER).
+end note
 
-loop For each pending analysis
-    Main -> Energy : Check carbon category
-    Energy -> CarbonAPI : Request grid signal
-    CarbonAPI --> Energy : Carbon intensity
-    Energy --> Main : Carbon category
+alt Queue not allowed (AMBER / RED)
+    Cron -> Cron : Leave reports PENDING, exit
+else Queue allowed
+    Cron -> Main : Process pending reports
+    Main -> Reports : Retrieve PENDING analyses
+    Reports --> Main : Pending analysis records
 
-    alt Cleaner grid
+    loop For each pending analysis
         Main -> Reports : Load saved score, matches and statistics
         Reports --> Main : Saved analysis results
 
@@ -41,9 +45,6 @@ loop For each pending analysis
 
         Main -> Reports : Save report and set status COMPLETED
         Reports --> Main : Update confirmation
-    else High-carbon grid
-        Main -> Reports : Keep status PENDING
-        Reports --> Main : Status unchanged
     end
 end
 @enduml

@@ -1,0 +1,18 @@
+# Material quality values used by the pricing-equity score
+# (Checkpoint 1, "Scoring method": M = sum(material share x material value)).
+# Scale: 0 (lowest quality) to 10 (highest quality).
+#
+# This is configuration, not database data: change a value here (or in the
+# `fairtag-material-weights` ConfigMap in Kubernetes) and redeploy/restart.
+# Keys are lower-case; the loader also normalises "Organic Cotton" -> "organic_cotton".
+version: 1
+materials:
+  linen: 9
+  organic_cotton: 8
+  wool: 8
+  cotton: 6
+  recycled_polyester: 5
+  viscose: 4
+  polyester: 3
+  acrylic: 2
+  elastane: 2

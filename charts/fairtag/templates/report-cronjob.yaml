@@ -1,0 +1,39 @@
+# Report worker (UC2 / F6). Script by Person A; this manifest by Person B.
+# Same image as the API, different command.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fairtag-report-worker
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.worker.schedule | quote }}
+  concurrencyPolicy: Forbid # never two workers on the same queue
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: fairtag-report-worker
+          annotations:
+            {{- include "fairtag.configChecksums" . | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- include "fairtag.podDefaults" . | nindent 10 }}
+          containers:
+            - name: worker
+              image: "{{ .Values.image.apiRepository }}:{{ include "fairtag.tag" . }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "-m", "fairtag.worker"]
+              envFrom:
+                - configMapRef:
+                    name: fairtag-config
+              env:
+                {{- include "fairtag.dbEnv" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.worker.resources | nindent 16 }}
