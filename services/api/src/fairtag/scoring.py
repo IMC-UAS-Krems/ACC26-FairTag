@@ -11,8 +11,9 @@ pairs always give the same result (N1) and every step can be shown:
 G > 0: the women's product costs more per quality point (the "pink tax").
 G < 0: the men's product costs more. Both lower the score.
 
-Fair price: the women's price that would give G = 0, i.e. Q_m x M_w. The
-report generator turns it into a suggestion.
+Price at which the gap would be 0: Q_m x M_w for the women's product
+(field fair_price_w). It is part of the analysis, not a price recommendation:
+FairTag only analyses pricing and does not suggest prices (ADR-021).
 
 Aggregation: a product type's score is the mean of its pair scores; the
 catalogue score is the mean of all pair scores (every pair counts the same).

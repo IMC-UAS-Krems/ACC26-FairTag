@@ -53,11 +53,11 @@ Implemented in `fairtag.scoring`. The material values come from the config file 
 2. **Price per quality point** `Q = P / M`
 3. **Gap** `G = (Q_w − Q_m) / Q_m × 100 %`. G > 0 means the women's product costs more per quality point, G < 0 the men's product.
 4. **Equity score** `S = max(0, 100 − |G|)`. 100 means perfectly fair.
-5. **Fair price** `Q_m × M_w`: the women's price that would give G = 0. The report generator turns it into a suggestion.
+5. **Price at which the gap would be 0** `Q_m × M_w` (field `fair_price_w`): the women's price that would give G = 0. It is part of the analysis, not a recommendation; FairTag does not suggest prices (ADR-021).
 
 **Product type and catalogue:** the score of a product type is the mean of its pair scores; the catalogue score is the mean of all pair scores. Each product type also shows how many pairs favour women or men, and the mean gap with and without its sign (so +10 % and −10 % do not cancel out to "fair").
 
-**Example from the sample data** (`Relaxed Tee`): women's tee €24.99, 60 % cotton / 40 % polyester → M = 0.6 × 6 + 0.4 × 3 = 4.8, Q = 5.21. Men's tee €19.99, 100 % cotton → M = 6, Q = 3.33. G = +56.27 %, so **S = 43.73**. The fair women's price would be €15.99.
+**Example from the sample data** (`Relaxed Tee`): women's tee €24.99, 60 % cotton / 40 % polyester → M = 0.6 × 6 + 0.4 × 3 = 4.8, Q = 5.21. Men's tee €19.99, 100 % cotton → M = 6, Q = 3.33. G = +56.27 %, so **S = 43.73**. The gap would be 0 at a women's price of €15.99.
 
 **Determinism (N1):** the tests score the same catalogue 100 times and with the pairs and materials in random order, and check that the output is identical. Values are only rounded in the output (2 decimals), never in between. `scoring_version` is stored with every result, so old audits stay explainable if the formula changes.
 

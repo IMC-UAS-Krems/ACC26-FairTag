@@ -33,7 +33,7 @@ It is also designed to be **energy-aware**: when the electricity grid is carbon-
 3. **Gap** `G = (Q_w − Q_m) / Q_m × 100%`
 4. **Equity score** `S = max(0, 100 − |G|)`, where 100 means perfectly fair.
 
-*Example* (from the sample data in [`data-ai/sample_audit.json`](data-ai/sample_audit.json)): a women's relaxed tee at €24.99 (60% cotton / 40% polyester, M=4.8, Q=5.21) vs. the men's version at €19.99 (100% cotton, M=6, Q=3.33) gives G=56.27%, so **S=43.73**. The fair women's price would be €15.99. Details: [Data and AI design](data-ai/data-ai-design.md).
+*Example* (from the sample data in [`data-ai/sample_audit.json`](data-ai/sample_audit.json)): a women's relaxed tee at €24.99 (60% cotton / 40% polyester, M=4.8, Q=5.21) vs. the men's version at €19.99 (100% cotton, M=6, Q=3.33) gives G=56.27%, so **S=43.73**. The gap would be 0 at a women's price of €15.99. Details: [Data and AI design](data-ai/data-ai-design.md).
 
 The material values are **configuration, not database data**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
 
