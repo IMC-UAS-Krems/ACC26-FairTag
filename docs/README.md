@@ -304,14 +304,7 @@ docker-compose.yml    local development setup
 
 ---
 
-## Team members
-| Member | Area |
-|---|---|
-| Jessica Iozo | Carbon-aware behaviour |
-| Lucía Belén Obregón | Infrastructure & operations, project skeleton |
-| Irena Shaleva | Data & AI agent |
-
-## Work division
+## Team and work division
 
 ### Jessica Iozo: Carbon-aware behaviour and presentation layer
 - Define the carbon policy: thresholds, and what changes at each signal level (small/large LLM, report now vs. queued, replica count)
