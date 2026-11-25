@@ -1,0 +1,67 @@
+@startuml seq_carbon_reconfiguration
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 13
+skinparam ArrowColor #000000
+skinparam SequenceLifeLineBorderColor #555555
+skinparam participant {
+  BackgroundColor #F1F1F1
+  BorderColor #555555
+}
+skinparam SequenceGroupBorderColor #555555
+skinparam SequenceGroupBackgroundColor #FFFFFF
+skinparam note {
+  BackgroundColor #FFFFFF
+  BorderColor #555555
+}
+skinparam responseMessageBelowArrow true
+hide footbox
+
+title Carbon-driven reconfiguration
+
+participant "Electricity Maps API" as em
+participant "Carbon Controller" as cc
+participant "Scaler" as scal
+participant "Kubernetes API" as k8s
+participant "llm-large\n(current zone)" as old
+participant "llm-large\n(new zone)" as new
+participant "Main Orchestrator" as orch
+
+loop every 5 minutes
+  cc -> em : request carbon intensity (per zone)
+  em --> cc : carbon intensity (gCO2/kWh)
+  note over cc : if there is no value:\nsimulated value or AMBER
+
+  cc -> cc : check level\n(new range 2 times in a row?)
+
+  alt level changes to RED
+    cc -> scal : POST /scale (llm-large, 0 replicas)
+    scal -> k8s : scale llm-large to 0
+    k8s -> old : stop pod
+  else level changes from RED to AMBER or GREEN
+    cc -> scal : POST /scale (llm-large, 1 replica)
+    scal -> k8s : scale llm-large to 1
+    k8s -> old : start pod (model from cache)
+  else level stays the same
+    cc -> cc : no change
+  end
+
+  cc -> cc : check zones\n(other zone >= 50 g better,\n2 times in a row, cooldown over?)
+
+  opt zone switch
+    cc -> scal : POST /move (llm-large, zone NO)
+    scal -> k8s : change node selector\n(zone=AT -> zone=NO)
+    k8s -> new : start new pod
+    note over old : keeps answering\nuntil the new pod is ready
+    new --> k8s : ready
+    k8s -> old : stop old pod
+    scal --> cc : moved
+  end
+end
+
+== at any time ==
+
+orch -> cc : GET /carbon/tier
+cc --> orch : "large" or "small"
+note right of orch : if llm-large is not ready\n(e.g. during a switch),\nllm-small is used
+@enduml

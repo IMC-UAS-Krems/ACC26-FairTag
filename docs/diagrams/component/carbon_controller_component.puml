@@ -23,37 +23,38 @@ skinparam cloud {
 left to right direction
 
 component "Main Orchestrator" as orch
-component "Cron Job" as cron
+component "Report CronJob" as cron
 component "Prometheus" as prom
+component "Frontend\n(Streamlit)" as fe
 
 rectangle "Carbon Controller" as cc {
   component "Policy Engine" as pol
   component "Signal Provider" as sig
   component "Zone Selector" as zsel
-  component "Scaler" as scal
   component "Metrics Exporter" as met
 }
 
-cloud "Electricity Maps API /\nCO2 Signal API" as em
-component "Carbon Simulator" as sim
+cloud "Electricity Maps API" as em
+component "Demo / SLO test" as demo
+component "Scaler" as scal
 component "Kubernetes API" as k8s
 
-orch --> pol : GET /carbon/tier\nGET /carbon/status
+orch --> pol : GET /carbon/tier
 pol -[norank]-> orch : Model tier (large / small)
 cron --> pol : GET /carbon/queue-allowed
 pol -[norank]-> cron : Queue allowed (yes / no)
+fe --> pol : GET /carbon/status
 prom --> met : GET /metrics
 pol -[norank]-> met : Level, intensity
 
 pol <-- sig : Carbon intensity
 sig -[norank]-> zsel : Carbon intensity\nper zone
-pol --> scal : Level changed\n(GREEN / AMBER / RED)
 
 sig --> em : Request grid signal\n(per zone)
 em -[norank]-> sig : Carbon intensity
-sig --> sim : Fallback / demo signal
-sim -[norank]-> sig : Simulated intensity
+demo --> sig : POST /carbon/simulate\n(zone, intensity)
 
-scal --> k8s : Scale llm-large\n(0 / 1 replica)
-zsel --> k8s : Redeploy llm-large\nto greenest zone
+pol --> scal : POST /scale\n(llm-large 0 / 1)
+zsel --> scal : POST /move\n(llm-large to zone)
+scal --> k8s : Scale / change\nnode selector
 @enduml

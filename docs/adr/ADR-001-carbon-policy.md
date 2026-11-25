@@ -43,6 +43,6 @@ In AMBER and RED the small model is used, which needs less energy. In RED the la
 
 ## Consequences
 
-- The rules only live in the Carbon Controller. The orchestrator and the cron job only ask it which model to use (`/carbon/tier`) and if the queue may be processed (`/carbon/queue-allowed`).
+- The rules only live in the Carbon Controller. The orchestrator and the Report CronJob only ask it which model to use (`/carbon/tier`) and if the queue may be processed (`/carbon/queue-allowed`).
 - The small model may find slightly fewer correct pairs. Our target is an F1 of at least 0.90 instead of 0.95.
 - The SLOs must hold in all three levels. We check this with the SLO test (`docs/carbon/slo-test-report.md`).

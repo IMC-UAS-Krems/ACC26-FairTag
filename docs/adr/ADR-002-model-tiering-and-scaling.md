@@ -23,7 +23,7 @@ We use option 3.
 
 The small model always runs with 1 replica, because the system has to keep working in every level.
 
-The orchestrator asks the Carbon Controller which model to use (`/carbon/tier`). The Carbon Controller changes the replicas through the Kubernetes API. Both models run locally with Ollama, so their energy use can be measured.
+The orchestrator asks the Carbon Controller which model to use (`/carbon/tier`). When llm-large has to be switched on or off, the Carbon Controller calls the Scaler (`POST /scale`), which changes the replicas in Kubernetes (ADR-008). Both models run locally with Ollama, so their energy use can be measured.
 
 ## Trade-offs
 
@@ -45,5 +45,5 @@ Less energy per analysis in AMBER and RED, and no idle energy for the large mode
 
 - The small model must reach an F1 of at least 0.90, the large model at least 0.95 (SLO S5).
 - After the level changes, the system must be reconfigured within 15 minutes (SLO S6).
-- The Carbon Controller needs permission in Kubernetes to scale the large model.
+- The Carbon Controller does not need rights in Kubernetes itself. Only the Scaler may change llm-large (ADR-008).
 - The score itself is always calculated with the same fixed formula, only the matching depends on the model.
