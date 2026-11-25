@@ -20,7 +20,7 @@ Some extra rules:
 
 - The level only changes if we get the new value 2 times in a row (10 min). Otherwise the system would switch all the time when the value is around 150 or 300.
 - If we get no value at all (Electricity Maps down and no simulated value), we use AMBER. That way the system keeps running but uses less energy.
-- A report waits max. 24 hours in the queue. After that it is created with the small model.
+- A report waits max. 24 hours in the queue. After that it is created with the small model. The Report CronJob checks this, because it knows how old each report is.
 
 Why 150 and 300? In Austria the average in 2025 was 169 gCO₂/kWh, the hourly values were between about 20 and 424, and the worst daily average was about 348 (Electricity Maps). So GREEN means "better than average" and RED means "really bad". All numbers can be changed in the config.
 
@@ -71,8 +71,8 @@ What other components can ask:
 |---|---|---|
 | `GET /carbon/tier` | Main Orchestrator | `{"tier": "small"}` |
 | `GET /carbon/status` | Main Orchestrator, frontend | `{"level": "AMBER", "intensity": 210, "zone": "AT", "source": "simulated", "since": "..."}` |
-| `GET /carbon/queue-allowed` | Report CronJob | `{"allowed": false, "reason": "level RED"}` (true in GREEN or after 24 h) |
-| `POST /carbon/simulate` | demo, SLO test | set a value by hand, e.g. `{"zone": "NO", "intensity": 80}` |
+| `GET /carbon/queue-allowed` | Report CronJob | `{"allowed": false, "reason": "level RED"}` (true only in GREEN, the 24 h rule is checked by the Report CronJob) |
+| `POST /carbon/simulate` | demo, SLO test | set a value by hand, e.g. `{"zone": "NO", "intensity": 80}`. `zone` is optional (default AT), so `{"intensity": 250}` also works |
 | `GET /metrics` | Prometheus | carbon intensity, level, llm-large replicas, number of zone switches |
 | `GET /health` | Kubernetes | is the service running |
 
