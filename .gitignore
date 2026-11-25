@@ -1,0 +1,25 @@
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Secrets
+*.local.yaml
+.env
+.env.*
+!.env.example
+
+# GitHub self-hosted runner (if installed inside the repo folder)
+actions-runner/
+
+# CodeCarbon output
+emissions.csv

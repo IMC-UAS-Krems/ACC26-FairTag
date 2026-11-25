@@ -1,55 +1,73 @@
-
-@startuml
+@startuml component_diagram
 left to right direction
 skinparam componentStyle rectangle
 skinparam packageStyle rectangle
 
 actor Analyst
 
-component "FastAPI" as API
-component "Cron Job" as Cron
+component "Streamlit Frontend" as Front
+component "FastAPI\n(API key auth)" as API
+component "Report CronJob\n(every 5 min)" as Cron
 component "Main Orchestrator" as Main
 
-database "Reports DB" as Reports
-database "Brand Catalogues DB\n(CSV per brand)" as Catalogues
-database "Material Weights DB" as Weights
+package "PostgreSQL (persistent volume)" {
+    database "Reports DB" as Reports
+    database "Brand Catalogues DB\n(CSV per brand)" as Catalogues
+}
+artifact "Material weights\n(config file)" as Weights
 
-component "Energy Component" as Energy
-cloud "Electricity Maps API /\nCO2 Signal API" as CarbonAPI
+package "Carbon Controller" {
+    component "Signal Provider" as Signal
+    component "Policy Engine\n(GREEN / AMBER / RED)" as Policy
+    component "Zone Selector" as ZoneSel
+}
+cloud "Electricity Maps API /\nsimulator" as CarbonAPI
+
+component "Scaler\n(scaling hook, RBAC)" as Scaler
+cloud "Kubernetes API" as K8s
 
 package "AI Subsystem" {
     component "LLM Orchestrator" as LLMOrch
     component "Matching Pairs Agent" as Matcher
     component "Report Insights Generator" as Insights
-    component "LLM Model\n(Large / Small)" as LLM
+    component "LLM small\n(Ollama, always on)" as LLMSmall
+    component "LLM large\n(Ollama, 0/1 replica,\nmovable between zones)" as LLMLarge
 
     LLMOrch --> Matcher : Matching task
     LLMOrch --> Insights : Findings task
 
-    Matcher --> LLM : Product matching inference
-    LLM --> Matcher : Matching response
-
-    Insights --> LLM : Findings inference
-    LLM --> Insights : Generated explanation
+    Matcher --> LLMLarge : inference (GREEN)
+    Matcher --> LLMSmall : inference (AMBER / RED)
+    Insights --> LLMLarge : findings inference
 }
 
 component "Score Calculator" as Calculator
 component "Report Generator" as Generator
 
-Analyst --> API
+package "Observability" {
+    component "Prometheus\n(alert rules)" as Prom
+    component "Grafana\n(dashboards)" as Grafana
+}
+
+Analyst --> Front
+Front --> API : REST + API key
 API --> Main
 Cron --> Main
 
-Main --> Reports : Read / write
+Main --> Reports : Read / write (cache)
 Main --> Catalogues : Read catalogue
-Main --> Weights : Read weights
+Main --> Weights : Read material values
 
-Main --> Energy : Check carbon intensity
-Energy --> CarbonAPI : Request grid signal
-CarbonAPI --> Energy : Carbon intensity
-Energy --> Main : Return energy category
+Main --> Policy : GET /carbon/tier
+Cron --> Policy : GET /carbon/queue-allowed
+Signal --> CarbonAPI : intensity every 5 min
+Signal --> Policy : carbon intensity
+Policy --> Scaler : POST /scale (level changed)
+ZoneSel --> Scaler : POST /move (greener zone)
+Scaler --> K8s : scale / nodeSelector of llm-large
+K8s --> LLMLarge : start / stop / move pod
 
-Main --> LLMOrch : Product data
+Main --> LLMOrch : Product data + model tier
 LLMOrch --> Main : Matching pairs
 
 Main --> Calculator : Matching pairs + weights
@@ -63,5 +81,10 @@ Generator --> Main : Graphs and report file
 
 Main --> Reports : Save results
 Main --> API : Return score / report / status
+
+Prom ..> API : scrape /metrics
+Prom ..> Policy : scrape /metrics
+Prom ..> Scaler : scrape /metrics
+Grafana --> Prom : PromQL
 
 @enduml

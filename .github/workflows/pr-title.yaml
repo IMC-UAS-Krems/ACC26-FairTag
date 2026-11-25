@@ -1,0 +1,32 @@
+# PR title check. With "Squash and merge" the PR title becomes the commit on
+# main, and the release version is computed from it (scripts/next_version.py).
+# So only the TITLE must follow Conventional Commits; commits inside the PR can
+# be named freely ("wip", "fix typo", ...).
+#
+# Separate from ci.yaml on purpose: it also re-runs when the title is edited on
+# GitHub ("edited"), without re-running the whole test suite and image builds.
+# Branch protection on main requires this check ("PR title") and "CI passed".
+name: PR title
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    name: PR title
+    # self-hosted by default, RUNNER=ubuntu-latest as fallback (see ci.yaml)
+    runs-on: ${{ vars.RUNNER || 'self-hosted' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the PR title (Conventional Commits)
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python scripts/check_commits.py "$PR_TITLE"

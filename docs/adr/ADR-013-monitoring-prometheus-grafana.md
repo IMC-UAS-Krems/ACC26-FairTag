@@ -1,0 +1,47 @@
+# ADR-013: Monitoring with Prometheus and Grafana, provisioned from the repository
+
+- **Status:** Proposed
+- **Date:** 23.11.2026
+
+## Context
+
+We need metrics and dashboards for system health, AI behaviour and carbon (F8), and alerts when SLOs are at risk. Three people add metrics and panels. For the demo, the dashboards must be ready right after a deploy, without clicking through the Grafana UI.
+
+## Options
+
+1. **Prometheus + Grafana set up by hand** (as in the course example `5-kafka-grafana`). Quick to try, but dashboards are lost when the pod restarts and are not versioned.
+2. **kube-prometheus-stack (Prometheus Operator).** Very complete, but heavy for a laptop (many components, lots of memory).
+3. **Prometheus + Grafana from the course example, inside our Helm chart, with config, alert rules and dashboards stored in the repository.**
+
+## Decision
+
+We use option 3.
+
+- **Scraping:** Prometheus (v2.45.0, as in the course) scrapes every pod with the annotation `prometheus.io/scrape: "true"`. A new service only needs the annotation and a `/metrics` endpoint.
+- **Least privilege:** Prometheus may only list pods in the `fairtag` namespace (Role instead of the example's ClusterRole).
+- **Alert rules** in `charts/fairtag/files/prometheus/alert-rules.yml`: HighApiLatency (p95 > 2 s for 5 min, S2), HighApiErrorRate (> 5 % 5xx), ReportQueueGrowing, PendingReportTooOld (> 24 h), ServiceDown, ScalerErrors.
+- **Grafana** (10.4.2) gets the Prometheus data source and all `charts/fairtag/dashboards/*.json` at startup. Each person exports their dashboard as JSON into that folder (system health: Lucía, carbon: Jessica, AI: Irena).
+- The Grafana admin password is generated on install and stored in a Secret (the example used `admin`).
+- CI checks the alert rules with `promtool` and the dashboard files for valid JSON.
+
+## Trade-offs
+
+**Advantages**
+- Dashboards and alerts are versioned, reviewed in pull requests and deployed by CD.
+- Light enough for minikube (about 400 MiB requested for both).
+- Same tools as in the course.
+
+**Disadvantages**
+- No Alertmanager: alerts are visible in Prometheus and Grafana, but nobody is notified by e-mail or chat.
+- Prometheus stores data in an `emptyDir`, so metrics are lost if its pod restarts (retention 7 days otherwise).
+- Changes made in the Grafana UI are lost unless they are exported to the repository.
+- No node/container CPU metrics (would need kube-state-metrics or cAdvisor scraping).
+
+**Sustainability**
+
+One scrape every 5 s for a few targets is a very small load. The dashboards make the carbon behaviour visible (level, `llm-large` replicas, gCO₂e per audit), which we need to show the CO₂ saving.
+
+## Consequences
+
+- Metric names are a team interface: `fairtag_http_requests_total`, `fairtag_http_request_duration_seconds`, `carbon_intensity_gco2_per_kwh`, `carbon_level`, `fairtag_scaler_desired_replicas`. Still open: `fairtag_pending_reports` and `fairtag_oldest_pending_report_age_seconds` (needed by two alerts).
+- The "Monitoring alert" sequence diagram shows the flow from scrape to alert to resolution.

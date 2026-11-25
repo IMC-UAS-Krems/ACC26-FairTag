@@ -1,0 +1,111 @@
+# Local development stack (no Kubernetes needed).
+#   docker compose up --build                 -> postgres, small LLM, carbon, api
+#   docker compose --profile large up --build -> also the large LLM (needs ~4 GB RAM)
+# API:    http://localhost:8000/health   http://localhost:8000/docs
+# Carbon: http://localhost:8001/carbon/status
+name: fairtag
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql://fairtag:fairtag@postgres:5432/fairtag
+  OLLAMA_SMALL_URL: http://llm-small:11434
+  OLLAMA_LARGE_URL: http://llm-large:11434
+  OLLAMA_SMALL_MODEL: qwen2.5:0.5b
+  OLLAMA_LARGE_MODEL: llama3.2:3b
+  CARBON_URL: http://carbon:8000
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: fairtag
+      POSTGRES_PASSWORD: fairtag   # dev only; K8s uses a Secret
+      POSTGRES_DB: fairtag
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # N4: data survives restarts
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fairtag"]
+      interval: 5s
+      retries: 10
+
+  # Ollama does not pull models by itself: start the server, pull, keep serving.
+  llm-small:
+    image: ollama/ollama:0.5.4
+    entrypoint: ["/bin/sh", "-c", "ollama serve & sleep 3 && ollama pull $$OLLAMA_MODEL && wait"]
+    environment:
+      OLLAMA_MODEL: qwen2.5:0.5b
+    volumes:
+      - ollama-small:/root/.ollama        # model cache: download once, not on every start
+    ports:
+      - "11434:11434"
+
+  llm-large:
+    profiles: ["large"]
+    image: ollama/ollama:0.5.4
+    entrypoint: ["/bin/sh", "-c", "ollama serve & sleep 3 && ollama pull $$OLLAMA_MODEL && wait"]
+    environment:
+      OLLAMA_MODEL: llama3.2:3b
+    volumes:
+      - ollama-large:/root/.ollama
+    ports:
+      - "11435:11434"
+
+  carbon:
+    build: services/carbon
+    image: fairtag-carbon:dev
+    environment:
+      CARBON_SIMULATED_INTENSITY: "200"
+      CARBON_GREEN_BELOW: "150"
+      CARBON_RED_ABOVE: "300"
+      SCALER_URL: http://scaler:8000
+      SCALER_TOKEN: dev-token
+    ports:
+      - "8001:8000"
+
+  # No Kubernetes here: dry-run only records the requested replica count.
+  #   curl -H 'X-Scaler-Token: dev-token' localhost:8002/scale/llm-large
+  scaler:
+    build: services/scaler
+    image: fairtag-scaler:dev
+    environment:
+      SCALER_BACKEND: dry-run
+      SCALER_ALLOWED: llm-large
+      SCALER_MAX_REPLICAS: "1"
+      SCALER_ZONES: "AT,NO,PL" # POST /move works in dry-run too
+      SCALER_TOKEN: dev-token
+    ports:
+      - "8002:8000"
+
+  api:
+    build: services/api
+    image: fairtag-api:dev
+    environment:
+      <<: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      carbon:
+        condition: service_started
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      retries: 5
+
+  # Same image as api, one-shot run of the CronJob entrypoint:
+  #   docker compose run --rm report-worker
+  report-worker:
+    profiles: ["tools"]
+    image: fairtag-api:dev
+    command: ["python", "-m", "fairtag.worker"]
+    environment:
+      <<: *app-env
+    depends_on:
+      - carbon
+
+volumes:
+  pgdata:
+  ollama-small:
+  ollama-large:

@@ -1,0 +1,44 @@
+# Shared configuration (ConfigMap) and credentials (Secret).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fairtag-config
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+data:
+  OLLAMA_SMALL_URL: http://llm-small:11434
+  OLLAMA_LARGE_URL: http://llm-large:11434
+  OLLAMA_SMALL_MODEL: {{ .Values.llm.small.model | quote }}
+  OLLAMA_LARGE_MODEL: {{ .Values.llm.large.model | quote }}
+  CARBON_URL: http://carbon-controller:8000
+  SCALER_URL: http://scaler:8000
+  CARBON_GREEN_BELOW: {{ .Values.carbon.greenBelow | quote }}
+  CARBON_RED_ABOVE: {{ .Values.carbon.redAbove | quote }}
+  CARBON_SIMULATED_INTENSITY: {{ .Values.carbon.simulatedIntensity | quote }}
+  HTTP_TIMEOUT_S: {{ .Values.config.httpTimeoutS | quote }}
+  POSTGRES_DB: {{ .Values.postgres.database | quote }}
+  # Zone switch: zones the Carbon Controller may choose from ("" = disabled)
+  FAIRTAG_ZONES: {{ if .Values.zones.enabled }}{{ join "," .Values.zones.names | quote }}{{ else }}""{{ end }}
+  FAIRTAG_ZONE_LABEL: {{ .Values.zones.label | quote }}
+  FAIRTAG_INITIAL_ZONE: {{ .Values.zones.initial | quote }}
+---
+# N3: the password is never in the repo; `required` makes the install fail
+# with a clear message if it was not passed.
+#
+# SCALER_TOKEN (carbon-controller <-> scaler) and GRAFANA_ADMIN_PASSWORD:
+# generated randomly on the first install, then kept on every upgrade
+# (see "fairtag.keptSecret" in _helpers.tpl), unless set in values.
+#   Read the Grafana password:
+#   kubectl get secret fairtag-secrets -n fairtag -o jsonpath='{.data.GRAFANA_ADMIN_PASSWORD}' | base64 -d
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fairtag-secrets
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  POSTGRES_USER: {{ .Values.secrets.postgresUser | quote }}
+  POSTGRES_PASSWORD: {{ required "set secrets.postgresPassword (helm --set secrets.postgresPassword=...)" .Values.secrets.postgresPassword | quote }}
+  SCALER_TOKEN: {{ include "fairtag.keptSecret" (dict "root" . "key" "SCALER_TOKEN" "value" .Values.secrets.scalerToken) | quote }}
+  GRAFANA_ADMIN_PASSWORD: {{ include "fairtag.keptSecret" (dict "root" . "key" "GRAFANA_ADMIN_PASSWORD" "value" .Values.monitoring.grafana.adminPassword) | quote }}

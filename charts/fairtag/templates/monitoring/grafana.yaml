@@ -1,0 +1,137 @@
+{{- if .Values.monitoring.enabled }}
+{{- $g := .Values.monitoring.grafana }}
+# Grafana, based on the course example (5-kafka-grafana/k8s/grafana.yaml), but
+# fully provisioned: the Prometheus data source and every dashboard in
+# charts/fairtag/dashboards/*.json are loaded at startup (no manual clicking).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus # dashboards reference the data source by this uid
+        type: prometheus
+        access: proxy
+        url: http://prometheus:9090
+        isDefault: true
+        jsonData:
+          timeInterval: {{ .Values.monitoring.prometheus.scrapeInterval }}
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: fairtag
+        folder: FairTag
+        type: file
+        disableDeletion: true
+        allowUiUpdates: true # edit in the UI, then export the JSON back into the repo
+        options:
+          path: /var/lib/grafana/dashboards
+---
+# One ConfigMap with all team dashboards (B: system health, A: carbon, C: AI).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+data:
+  {{- range $path, $_ := .Files.Glob "dashboards/*.json" }}
+  {{ base $path }}: |-
+{{ $.Files.Get $path | indent 4 }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  labels:
+    app: grafana
+    {{- include "fairtag.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+      annotations:
+        # restart Grafana when a dashboard JSON changes
+        checksum/dashboards: {{ (.Files.Glob "dashboards/*.json").AsConfig | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "fairtag.coreNodeSelector" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472 # grafana user in the official image
+        fsGroup: 472
+      containers:
+        - name: grafana
+          image: {{ $g.image }}
+          ports:
+            - containerPort: 3000
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              value: admin
+            - name: GF_SECURITY_ADMIN_PASSWORD # not "admin" as in the example (N3)
+              valueFrom:
+                secretKeyRef:
+                  name: fairtag-secrets
+                  key: GRAFANA_ADMIN_PASSWORD
+            - name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH
+              value: /var/lib/grafana/dashboards/system-health.json
+            - name: GF_ANALYTICS_REPORTING_ENABLED
+              value: "false"
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            {{- toYaml $g.resources | nindent 12 }}
+          volumeMounts:
+            - name: provisioning
+              mountPath: /etc/grafana/provisioning/datasources/datasources.yaml
+              subPath: datasources.yaml
+            - name: provisioning
+              mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml
+              subPath: dashboards.yaml
+            - name: dashboards
+              mountPath: /var/lib/grafana/dashboards
+      volumes:
+        - name: provisioning
+          configMap:
+            name: grafana-provisioning
+        - name: dashboards
+          configMap:
+            name: grafana-dashboards
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+spec:
+  type: NodePort
+  selector:
+    app: grafana
+  ports:
+    - port: 3000
+      targetPort: 3000
+      nodePort: {{ $g.nodePort }}
+{{- end }}

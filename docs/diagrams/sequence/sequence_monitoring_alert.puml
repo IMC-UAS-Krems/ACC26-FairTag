@@ -1,0 +1,51 @@
+@startuml sequence_monitoring_alert
+title Monitoring alert (example: API latency above SLO S2)
+autonumber
+
+actor "Operator\n(team member)" as Operator
+participant "fairtag-api\npods" as Api
+participant "Prometheus" as Prom
+participant "Grafana" as Grafana
+participant "metrics-server" as MS
+participant "HorizontalPodAutoscaler\nfairtag-api" as HPA
+participant "Kubernetes" as K8s
+
+loop every scrape interval (5 s)
+    Prom -> Api : GET /metrics
+    Api --> Prom : fairtag_http_request_duration_seconds,\nfairtag_http_requests_total, ...
+end
+
+loop every evaluation interval
+    Prom -> Prom : evaluate alert rules\n(HighApiLatency, ReportQueueGrowing,\nPendingReportTooOld)
+end
+
+note over Prom
+  HighApiLatency:
+  p95 of fairtag_http_request_duration_seconds > 2 s
+  for 5 minutes (SLO S2)
+end note
+
+Prom -> Prom : HighApiLatency condition true -> state PENDING
+Prom -> Prom : still true after 5 min -> state FIRING
+
+Grafana -> Prom : query ALERTS{alertstate="firing"} + latency panels
+Prom --> Grafana : HighApiLatency firing
+Grafana --> Operator : alert panel turns red\n(system-health dashboard)
+
+par automatic reaction
+    MS -> Api : read CPU usage
+    HPA -> MS : average CPU utilisation?
+    MS --> HPA : above 70 %
+    HPA -> K8s : scale fairtag-api 1 -> up to 3 replicas (N2)
+    K8s -> Api : start extra pods (Ready via /health)
+else manual investigation
+    Operator -> Grafana : inspect latency, CPU, carbon level, model tier
+    Operator -> K8s : kubectl get pods / logs / describe
+end
+
+loop every scrape interval
+    Prom -> Api : GET /metrics
+end
+Prom -> Prom : p95 back below 2 s -> alert RESOLVED
+Grafana --> Operator : alert panel back to normal
+@enduml

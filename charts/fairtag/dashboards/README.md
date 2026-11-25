@@ -1,0 +1,23 @@
+# Grafana dashboards (provisioned from JSON)
+
+Every `*.json` file in this folder is loaded into Grafana (folder **FairTag**)
+when the chart is deployed. No manual import is needed.
+
+| File | Owner | Content |
+|---|---|---|
+| `system-health.json` | Person B | Availability, alerts, API latency/errors, scaling, report queue |
+| `carbon.json` | Person A | Carbon intensity, level, gCO₂e per audit, … |
+| `ai.json` | Person C | Matching confidence, duration, model used, score distribution |
+
+## Add or change a dashboard
+
+1. Open Grafana: `http://$(minikube ip):32000` on Linux, or run `scripts/open_ports.sh` and open
+   `http://localhost:3000` on macOS (user `admin`; the password is in the cluster:
+   `kubectl get secret fairtag-secrets -n fairtag -o jsonpath='{.data.GRAFANA_ADMIN_PASSWORD}' | base64 -d`).
+2. Build or edit the dashboard in the UI. Use the data source **Prometheus**.
+3. Dashboard settings → **JSON Model** → copy it into a file here, e.g. `carbon.json`.
+   Give it a fixed `"uid"` (e.g. `"fairtag-carbon"`) so links stay stable.
+4. Open a PR. CI checks the chart; after the merge, CD deploys it and Grafana restarts
+   with the new dashboard.
+
+Use metric names agreed in the team (see the README "Shared" interfaces).

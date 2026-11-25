@@ -1,0 +1,65 @@
+# Release: on every push to main (= a merged PR, CI already passed), compute
+# the next version from the commit messages, tag it, create a GitHub Release
+# and deploy it locally.
+#   fix: -> patch   feat: -> minor   feat!: / BREAKING CHANGE -> major
+#   docs/ci/chore/... only -> no new version, no deploy
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false # never interrupt a release half-way
+
+permissions:
+  contents: write # create the tag + GitHub Release
+
+jobs:
+  release:
+    name: Version, tag and release
+    # self-hosted by default, RUNNER=ubuntu-latest as fallback (see ci.yaml)
+    runs-on: ${{ vars.RUNNER || 'self-hosted' }}
+    outputs:
+      released: ${{ steps.next.outputs.released }}
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history + tags to find the last version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compute next version from commits
+        id: next
+        run: python scripts/next_version.py
+      # Only a tag is created (no commit to main), so this works with branch protection.
+      # GitHub REST API with curl (works on any runner; the gh CLI is not needed).
+      # The API creates the tag on $GITHUB_SHA together with the release.
+      - name: Create tag and GitHub Release
+        if: steps.next.outputs.released == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          body=$(python -c 'import json,os; print(json.dumps({"tag_name": os.environ["TAG"], "target_commitish": os.environ["GITHUB_SHA"], "name": os.environ["TAG"], "generate_release_notes": True}))')
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases" \
+            -d "$body" > /dev/null
+          echo "Released **$TAG**" >> "$GITHUB_STEP_SUMMARY"
+
+  # A tag created with GITHUB_TOKEN does not trigger other workflows, so the
+  # deploy is called directly from here.
+  deploy:
+    name: Deploy
+    needs: release
+    if: needs.release.outputs.released == 'true'
+    uses: ./.github/workflows/cd.yaml
+    with:
+      version: ${{ needs.release.outputs.version }}
+      force: false
+    secrets: inherit

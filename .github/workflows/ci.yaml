@@ -1,0 +1,132 @@
+# CI: runs on every pull request to main. Branch protection on main requires
+# the "CI passed" check, so nothing below 90 % coverage (or with failing tests,
+# lint, chart or image build) can be merged. The PR title format is checked
+# separately in pr-title.yaml; commit messages inside a PR are free.
+#
+# Runner: the self-hosted runner on our own machine by default, as in the course
+# (9-cicd). If that machine is off, set the repository variable RUNNER to
+# "ubuntu-latest" (Settings -> Secrets and variables -> Actions -> Variables)
+# and the same jobs run on GitHub's machines, no code change needed.
+# The same checks can be run without GitHub: scripts/ci_local.sh
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to the same PR cancels the outdated run: no wasted compute.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lint + tests + coverage
+    runs-on: ${{ vars.RUNNER || 'self-hosted' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Fresh virtual environments per run (removed at the end), as in 9-cicd.
+      # CodeCarbon gets its own: its dependency fief-client needs an older httpx
+      # than our services, so pip can't install both into one environment. It
+      # only has to wrap the test run, which runs as a separate process.
+      - name: Create virtual environments and install dependencies
+        run: |
+          python -m venv .venv-ci
+          .venv-ci/bin/pip install -q --only-binary=cryptography -r requirements-dev.txt
+          python -m venv .venv-carbon
+          .venv-carbon/bin/pip install -q codecarbon==2.8.2
+      - name: Lint
+        run: |
+          .venv-ci/bin/ruff check .
+          .venv-ci/bin/ruff format --check .
+      # Everyone's tests live in tests/. --cov-fail-under comes from pyproject.toml (90).
+      # CodeCarbon measures the energy/CO2 of the test run itself.
+      - name: Tests with coverage gate (>= 90 %)
+        run: >
+          .venv-carbon/bin/python scripts/measure_emissions.py --project ci-tests --output emissions --
+          .venv-ci/bin/pytest --cov --cov-report=xml --cov-report=term
+      - name: Coverage summary
+        if: always()
+        run: .venv-ci/bin/coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload coverage and emissions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-and-emissions
+          path: |
+            coverage.xml
+            emissions/
+      - name: Cleanup
+        if: always()
+        run: rm -rf .venv-ci .venv-carbon emissions coverage.xml .coverage
+
+  helm:
+    name: Helm chart
+    runs-on: ${{ vars.RUNNER || 'self-hosted' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Lint and validate rendered manifests (Kubernetes 1.31 schemas)
+        run: |
+          python -m venv .venv-helm
+          .venv-helm/bin/pip install -q kubernetes-validate==1.37.0
+          helm lint charts/fairtag --set secrets.postgresPassword=ci
+          helm template fairtag charts/fairtag -n fairtag --set secrets.postgresPassword=ci > rendered.yaml
+          .venv-helm/bin/kubernetes-validate -k 1.31.0 --strict rendered.yaml
+          # same chart in multi-node zone mode (zone switch)
+          helm template fairtag charts/fairtag -n fairtag --set secrets.postgresPassword=ci \
+            --set zones.enabled=true > rendered-zones.yaml
+          .venv-helm/bin/kubernetes-validate -k 1.31.0 --strict rendered-zones.yaml
+      - name: Check Prometheus alert rules (promtool, same version as the cluster)
+        run: >
+          docker run --rm -v "$PWD/charts/fairtag/files/prometheus:/rules:ro"
+          --entrypoint promtool prom/prometheus:v2.45.0
+          check rules /rules/alert-rules.yml
+      - name: Check dashboard JSON
+        run: for f in charts/fairtag/dashboards/*.json; do python -m json.tool "$f" > /dev/null && echo "ok $f"; done
+      - name: Cleanup
+        if: always()
+        run: rm -rf .venv-helm rendered.yaml rendered-zones.yaml
+
+  docker:
+    name: Build image (${{ matrix.service }})
+    runs-on: ${{ vars.RUNNER || 'self-hosted' }}
+    strategy:
+      matrix:
+        service: [api, carbon, scaler]
+    steps:
+      - uses: actions/checkout@v4
+      # Build only (no registry): proves the Dockerfile works. On our own machine
+      # Docker's layer cache is kept between runs, so unchanged layers are not rebuilt.
+      - name: Build
+        run: docker build -t "fairtag-${{ matrix.service }}:ci" "services/${{ matrix.service }}"
+      - name: Cleanup
+        if: always()
+        run: docker image rm -f "fairtag-${{ matrix.service }}:ci" || true
+
+  # Check to require in branch protection (Settings -> Branches -> main),
+  # together with "PR title" from pr-title.yaml.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [test, helm, docker]
+    runs-on: ${{ vars.RUNNER || 'self-hosted' }}
+    steps:
+      - name: All required jobs succeeded
+        run: |
+          echo "test=${{ needs.test.result }} helm=${{ needs.helm.result }} docker=${{ needs.docker.result }}"
+          [[ "${{ needs.test.result }}" == "success" ]]
+          [[ "${{ needs.helm.result }}" == "success" ]]
+          [[ "${{ needs.docker.result }}" == "success" ]]

@@ -1,0 +1,39 @@
+# Repo-level tooling config (tests, coverage, lint). Each service keeps its own
+# requirements.txt for its Docker image.
+[project]
+name = "fairtag"
+version = "0.0.0"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["services/api/src", "services/carbon/src", "services/scaler/src", "scripts"]
+# tests/ai_eval needs the deployed models: it only runs in the CD "AI evaluation" job.
+addopts = "-q --ignore=tests/ai_eval"
+
+[tool.coverage.run]
+source = ["services/api/src", "services/carbon/src", "services/scaler/src", "scripts"]
+branch = true
+
+[tool.coverage.report]
+# CI fails below this -> PRs can't be merged into main (see .github/workflows/ci.yaml)
+fail_under = 90
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency injection uses calls in defaults by design
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Query"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+  "fairtag", "fairtag_carbon", "fairtag_scaler",
+  "carbon_gate", "check_commits", "measure_emissions", "next_version",
+]

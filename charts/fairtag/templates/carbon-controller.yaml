@@ -1,0 +1,58 @@
+# Carbon Controller (Person A). Exactly ONE instance: it holds the hysteresis
+# state and decides scaling; two copies would contradict each other.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: carbon-controller
+  labels:
+    app: carbon-controller
+    {{- include "fairtag.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # never two controllers at once, even during an upgrade
+  selector:
+    matchLabels:
+      app: carbon-controller
+  template:
+    metadata:
+      labels:
+        app: carbon-controller
+      annotations:
+        {{- include "fairtag.podAnnotations" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false # it calls the scaler, not the Kubernetes API
+      {{- include "fairtag.podDefaults" . | nindent 6 }}
+      containers:
+        - name: carbon-controller
+          image: "{{ .Values.image.carbonRepository }}:{{ include "fairtag.tag" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: fairtag-config
+          env:
+            - name: SCALER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: fairtag-secrets
+                  key: SCALER_TOKEN
+          {{- include "fairtag.httpProbes" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.carbon.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: carbon-controller
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+spec:
+  type: NodePort
+  selector:
+    app: carbon-controller
+  ports:
+    - port: 8000
+      targetPort: 8000
+      nodePort: {{ .Values.carbon.nodePort }}
