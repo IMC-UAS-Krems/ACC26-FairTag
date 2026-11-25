@@ -1,5 +1,7 @@
 # FairTag
 
+**Same fabric. Same price.**
+
 **Carbon-aware pricing-equity auditing for fashion catalogues.**
 
 Fashion brands often sell near-identical basics (T-shirts, jeans, hoodies) in women's and men's versions at different prices, or at the same price with cheaper materials. In catalogues with thousands of products and many pricing teams, these gaps are easy to miss. FairTag finds matching women's/men's pairs, compares price per material quality, and returns a transparent **pricing-equity score (0–100)** per pair, per product type and for the whole catalogue.
@@ -64,7 +66,7 @@ The LLM is used **only for matching**. Scoring is plain code, which keeps result
         Prometheus (scrapes /metrics) ──► Grafana (dashboards, alerts)
 ```
 
-UML diagrams: see [Diagrams](#diagrams).
+UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs: [Architecture](architecture.md).
 
 ### Components
 
@@ -259,8 +261,13 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 | [ADR-014](adr/ADR-014-persistent-volumes.md) | Persistent volumes for the database and the model cache | Proposed |
 | [ADR-015](adr/ADR-015-material-weights-in-config.md) | Material weights as configuration, not a database table | Accepted |
 | [ADR-016](adr/ADR-016-zone-switch-infrastructure.md) | Infrastructure for moving the large model between zones | Proposed |
+| [ADR-017](adr/ADR-017-carbon-signal-source.md) | Electricity Maps as carbon signal with a simulated signal as fallback | Proposed |
+| [ADR-018](adr/ADR-018-zone-switch.md) | Zone switch – move the large model to the greenest zone | Proposed |
+| [ADR-019](adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂ with CodeCarbon plus estimation | Proposed |
+| [ADR-020](adr/ADR-020-frontend-streamlit.md) | Frontend with Streamlit | Proposed |
+| [ADR-021](adr/ADR-021-report-generation.md) | Report generation with Plotly | Proposed |
 
-`TODO: API-key authentication (Lucía), Electricity Maps + fallback, frontend stack and report generation (Jessica), database/storage design (Irena). ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
+`TODO: API-key authentication (Lucía), database/storage design (Irena). ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
 
 ## Diagrams
 PlantUML sources (`.puml`) are the reference. The PNGs of the first four are from Checkpoint 1 and still need to be re-rendered after the 23.11.2026 update (`TODO`).
@@ -275,14 +282,29 @@ PlantUML sources (`.puml`) are the reference. The PNGs of the first four are fro
 | Sequence: deploy new version | [sequence_deploy_new_version.puml](diagrams/sequence/sequence_deploy_new_version.puml) | `TODO` |
 | Sequence: monitoring alert | [sequence_monitoring_alert.puml](diagrams/sequence/sequence_monitoring_alert.puml) | `TODO` |
 
+## Status
+- [x] Checkpoint 1 – Architecture (31 Oct 2026)
+- [ ] Checkpoint 2 – Implementation, Kubernetes deployment, CI/CD, monitoring, carbon-aware scaling
+
+## Repository structure
+```
+docs/                 documentation
+├── README.md         this file
+├── architecture.md   specification, use cases, ADRs
+├── adr/              one file per ADR
+├── carbon/           carbon-aware design and SLO test report
+└── diagrams/         UML diagrams (PlantUML + PNG)
+services/             one folder per service (api, carbon, scaler), each with its own Dockerfile
+tests/                tests (run by CI, ≥ 90 % coverage)
+scripts/              helper scripts (local CI, minikube zones, port forwarding, carbon gate)
+charts/fairtag/       Helm chart (Kubernetes manifests, Grafana dashboards, alert rules)
+.github/workflows/    CI/CD pipelines (ci, pr-title, release, cd)
+docker-compose.yml    local development setup
+```
+
 ---
 
-## Team members
-- Jessica Iozo
-- Lucía Belén Obregón
-- Irena Shaleva
-
-## Work division
+## Team and work division
 
 ### Jessica Iozo: Carbon-aware behaviour and presentation layer
 - Define the carbon policy: thresholds, and what changes at each signal level (small/large LLM, report now vs. queued, replica count)
@@ -339,46 +361,3 @@ PlantUML sources (`.puml`) are the reference. The PNGs of the first four are fro
 - Rehearse: each person walks through another person's sequence diagram
 
 > **Timing note:** B's load test and availability measurement need a working deployment, so they land in the last days before the feature freeze. Start the alert rules and persistence test early, and leave the measurements until the skeleton and C's scoring are running on K8s.
-**Same fabric. Same price.**
- 
-FairTag helps fashion brands audit their own pricing. An analyst selects a brand, and FairTag finds equivalent women's and men's basic items (e.g. plain T-shirts, jeans, hoodies), compares their prices and material compositions, and calculates a transparent **pricing-equity score** for each pair, product type and the whole catalogue.
- 
-FairTag only analyses: it does not change or suggest prices. It is developed and tested on **synthetic catalogues** (no web scraping).
- 
-The system is **carbon-aware**: depending on the carbon intensity of the electricity grid, it reuses saved reports, switches between a large and a small LLM, and defers non-urgent report generation to greener periods.
- 
-> Project for *ACC1ILV AI Architecture and Cloud Computing*, IMC Krems, WS 2026/27.
-## Team members
-| Member | Area (preliminary) |
-|---|---|
-| Jessica Iozo | Carbon-aware behaviour |
-| Lucía Obregón | Infrastructure & operations, project skeleton |
-| Irena Shaleva | Data & AI agent |
-
-## Documentation
-- [Architecture (specification, use cases, ADRs)](architecture.md)
-
-## Diagrams
-- [Component diagram](diagrams/component/component_diagram.png)
-- [Use case diagram](diagrams/use%20case/use_case_diagram.png)
-- [Sequence diagram 1](diagrams/sequence/sequence_diagram1.png)
-- [Sequence diagram 2](diagrams/sequence/sequence_diagram2.png)
-
-## Repository structure (preliminary)
-```
-docs/                 documentation
-├── README.md         this file
-├── architecture.md   specification, use cases, ADRs
-├── adr/              one file per ADR (planned)
-├── carbon/           carbon-aware design (planned)
-└── diagrams/         UML diagrams (PlantUML + PNG)
-src/                  source code (planned)
-tests/                tests (planned)
-data/                 synthetic catalogues and generator (planned)
-k8s/                  Kubernetes manifests (planned)
-.github/workflows/    CI/CD pipeline (planned)
-```
-
-## Status
-- [x] Checkpoint 1 – Architecture (31 Oct 2026)
-- [ ] Checkpoint 2 – Implementation, Kubernetes deployment, CI/CD, monitoring, carbon-aware scaling
