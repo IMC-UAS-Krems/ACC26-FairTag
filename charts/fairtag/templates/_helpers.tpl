@@ -30,6 +30,17 @@ Usage: include "fairtag.keptSecret" (dict "root" . "key" "SCALER_TOKEN" "value" 
 {{- .value | default $stored | default (randAlphaNum 32) -}}
 {{- end }}
 
+{{/*
+An optional secret value (e.g. an external API key): like keptSecret, but
+never generated. Empty in values and nothing stored yet -> "".
+Usage: include "fairtag.optionalSecret" (dict "root" . "key" "ELECTRICITYMAPS_API_KEY" "value" .Values.x)
+*/}}
+{{- define "fairtag.optionalSecret" -}}
+{{- $existing := (lookup "v1" "Secret" .root.Release.Namespace "fairtag-secrets") | default dict -}}
+{{- $stored := get ($existing.data | default dict) .key | b64dec -}}
+{{- .value | default $stored -}}
+{{- end }}
+
 {{/* DB credentials + DATABASE_URL for api and worker. $(VAR) is expanded by Kubernetes. */}}
 {{- define "fairtag.dbEnv" -}}
 - name: POSTGRES_USER
