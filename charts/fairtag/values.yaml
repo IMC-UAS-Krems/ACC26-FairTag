@@ -106,6 +106,7 @@ api:
 
 worker:
   schedule: "*/5 * * * *" # same rhythm as the carbon signal polling
+  maxReportsPerRun: 10 # oldest first; the rest waits for the next run (job deadline 30 min)
   resources:
     requests: { cpu: 100m, memory: 128Mi }
     limits: { cpu: 500m, memory: 384Mi }

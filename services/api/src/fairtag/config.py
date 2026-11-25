@@ -21,6 +21,7 @@ class Settings:
     carbon_url: str = "http://localhost:8001"
     http_timeout_s: float = 5.0
     material_weights_file: str = ""  # empty = the material_weights.yaml inside the image
+    max_reports_per_run: int = 10  # report CronJob: oldest first, the rest waits (30 min job deadline)
 
 
 def get_settings() -> Settings:

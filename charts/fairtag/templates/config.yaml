@@ -16,6 +16,7 @@ data:
   CARBON_RED_ABOVE: {{ .Values.carbon.redAbove | quote }}
   CARBON_SIMULATED_INTENSITY: {{ .Values.carbon.simulatedIntensity | quote }}
   HTTP_TIMEOUT_S: {{ .Values.config.httpTimeoutS | quote }}
+  MAX_REPORTS_PER_RUN: {{ .Values.worker.maxReportsPerRun | quote }}
   POSTGRES_DB: {{ .Values.postgres.database | quote }}
   # Zone switch: zones the Carbon Controller may choose from ("" = disabled)
   FAIRTAG_ZONES: {{ if .Values.zones.enabled }}{{ join "," .Values.zones.names | quote }}{{ else }}""{{ end }}

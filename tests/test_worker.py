@@ -30,18 +30,63 @@ def test_server_error_keeps_queue():
     assert worker.queue_allowed(Settings(), c) is False
 
 
-def test_main_processes_only_when_allowed(monkeypatch):
-    calls = []
-    monkeypatch.setattr(worker, "process_pending_reports", lambda s: calls.append(s) or 3)
-
-    red = _client(lambda req: httpx.Response(200, json={"allowed": False}))
-    assert worker.main(Settings(), red) == 0
-    assert calls == []
-
-    green = _client(lambda req: httpx.Response(200, json={"allowed": True}))
-    assert worker.main(Settings(), green) == 0
-    assert len(calls) == 1
+# 14
+def test_tier_comes_from_controller():
+    c = _client(lambda req: httpx.Response(200, json={"tier": "large"}))
+    assert worker.get_tier(Settings(), c) == "large"
 
 
-def test_placeholder_processor_returns_zero():
-    assert worker.process_pending_reports(Settings()) == 0
+def test_tier_falls_back_to_small_when_controller_unreachable():
+    def boom(req):
+        raise httpx.ConnectError("down")
+
+    assert worker.get_tier(Settings(), _client(boom)) == "small"
+
+
+def test_tier_falls_back_to_small_on_server_error():
+    assert worker.get_tier(Settings(), _client(lambda req: httpx.Response(500))) == "small"
+
+
+class _FakeOrchestrator:
+    def __init__(self):
+        self.calls = []
+
+    def process_pending_reports(self, queue_allowed, tier):
+        self.calls.append((queue_allowed, tier))
+        return 2
+
+
+def _controller(level_green: bool):
+    def handler(req):
+        if req.url.path == "/carbon/queue-allowed":
+            return httpx.Response(200, json={"allowed": level_green})
+        return httpx.Response(200, json={"tier": "large" if level_green else "small"})
+
+    return _client(handler)
+
+
+# 15: the 24 h rule needs the orchestrator to run in every level, not only GREEN
+def test_main_passes_allowed_and_tier_to_orchestrator():
+    orch = _FakeOrchestrator()
+    assert worker.main(Settings(), _controller(True), orch) == 0
+    assert worker.main(Settings(), _controller(False), orch) == 0
+    assert orch.calls == [(True, "large"), (False, "small")]
+
+
+# 16
+def test_main_without_reports_db_exits_cleanly(caplog):
+    assert worker.build_orchestrator(Settings()) is None
+    with caplog.at_level("INFO", logger="fairtag.worker"):
+        assert worker.main(Settings(), _controller(True)) == 0
+    assert "Reports DB" in caplog.text
+
+
+def test_main_runs_real_orchestrator_with_fakes():
+    from test_report_queue import FakeGenerator, FakeStore, three_reports
+
+    from fairtag.orchestrator import Orchestrator
+
+    store, gen = FakeStore(three_reports()), FakeGenerator()
+    orch = Orchestrator(Settings(), store, None, None, None, None, gen)
+    assert worker.main(Settings(), _controller(False), orch) == 0
+    assert gen.calls == [("oldest", "small")]
