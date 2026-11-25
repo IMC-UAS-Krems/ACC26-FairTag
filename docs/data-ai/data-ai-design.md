@@ -10,9 +10,9 @@ Owner: Irena. This file explains the data and AI part of FairTag: the data, the 
 | Interfaces for the orchestrator | Done (please review) | `services/api/src/fairtag/interfaces.py` |
 | Scoring engine with determinism tests (N1) | Done | `services/api/src/fairtag/scoring.py`, `tests/test_scoring.py` |
 | Sample score/pair JSON for report and frontend | Done | [`sample_audit.json`](sample_audit.json) |
-| Synthetic catalogues + ground truth | Next | from the real H&M (Lucía) and Bershka (Jessica) catalogues |
+| Synthetic catalogues + ground truth | Next | from the real H&M (Lucía), Bershka (Jessica) and Uniqlo (Irena) catalogues |
 | Catalogue ingestion into PostgreSQL | Next | any input format → `Product` |
-| Matching agent (Ollama, large/small) | Next | implements `Matcher` |
+| Matching agent "FairTag Matchmaker" (Ollama, large/small, fallbacks) | Done | `services/api/src/fairtag/matching.py`, `tests/test_matching.py` |
 | Report store and cache (PostgreSQL) | Next | implements `ReportStore` |
 | AI evaluation (F1, SLO S5) | Next | `tests/ai_eval/` |
 | AI metrics and Grafana panels | Next | `charts/fairtag/dashboards/ai.json` |
@@ -27,7 +27,25 @@ catalogue (any format) --ingestion--> Product rows in PostgreSQL
 
 The LLM is used **only** to find the pairs. Everything after that is plain code, so the result can be explained step by step and is always the same for the same pairs (ADR-005).
 
-## 2. Scoring
+## 2. Matching agent: FairTag Matchmaker
+
+Implemented in `fairtag.matching` (`MatchingAgent`, implements the `Matcher` interface). It is plain Python around Ollama's `/api/chat`, without an agent framework: the steps are few and fixed, and a framework would add dependencies and memory without making the result better.
+
+| Step | What happens | Uses the LLM? |
+|---|---|---|
+| 1. Group | Split the products by product type ("T Shirt", "t_shirt" and "t-shirt" count as the same). Types with only women's or only men's items are skipped. | No |
+| 2. Shortlist | For each women's item, the 5 men's items of the same type with the most similar name (gender words like "Women"/"Herren" ignored). Keeps prompts small, also for 10,000 products (N2). | No |
+| 3. Judge | The LLM gets up to 10 women's items with their shortlists and answers in a fixed JSON format: `women_id`, `men_id` (or `null`), `confidence`, `reason`. | Yes |
+| 4. Validate | Answers that are not valid JSON, point to unknown or non-shortlisted products, or have confidence below 0.5 are dropped. Each men's item is used only once (most confident wins). | No |
+| 5. Fallback | Large model unreachable (scaled to 0 on RED) → small model. Invalid answer twice, or small model down → rule-based match on the names. | – |
+
+All steps are returned in `MatchResult.steps`, so the report can show how the pairs were found. `MatchResult.model_tier` and `model_name` say which model was really used (e.g. `qwen2.5:0.5b + rule-based fallback`).
+
+**Prices and materials are hidden from the LLM on purpose.** The agent should decide only whether two items are the same garment. If it saw that the women's tee is polyester and the men's tee cotton, it might refuse to pair them – and that is exactly the case the scoring must reveal.
+
+**Determinism:** temperature 0, a fixed seed, and the products are always processed in the same order. The unit tests use a fake Ollama server; the quality of the real models (F1, SLO S5) is checked by the AI evaluation in `tests/ai_eval/`.
+
+## 3. Scoring
 
 Implemented in `fairtag.scoring`. The material values come from the config file `material_weights.yaml` (ADR-015), never from the code.
 
@@ -45,7 +63,7 @@ Implemented in `fairtag.scoring`. The material values come from the config file 
 
 **Invalid data is rejected, not guessed:** missing composition, shares that do not add up to 1, unknown materials (they must be added to the config) and prices ≤ 0 raise a `ScoringError`.
 
-## 3. Interfaces (for the orchestrator)
+## 4. Interfaces (for the orchestrator)
 
 The orchestrator gets these objects through its constructor (`orchestrator.py`). Each one can be replaced by a fake in the tests.
 
@@ -58,7 +76,7 @@ The orchestrator gets these objects through its constructor (`orchestrator.py`).
 
 `pending_stats()` gives the numbers for `fairtag_pending_reports` and `fairtag_oldest_pending_report_age_seconds`, so the report store (database) is the natural place for these two metrics.
 
-## 4. Score/pair JSON (for the report and frontend)
+## 5. Score/pair JSON (for the report and frontend)
 
 [`sample_audit.json`](sample_audit.json) shows exactly what `GET /audits/{id}` will contain. It is generated from the real scoring code (`python -m fairtag.sample docs/data-ai/sample_audit.json`) and a test fails if it gets out of date.
 
@@ -70,21 +88,24 @@ The orchestrator gets these objects through its constructor (`orchestrator.py`).
 | `result.categories[]` | per product type: `score`, `pair_count`, `mean_gap_pct`, `mean_abs_gap_pct`, `women_pay_more`, `men_pay_more` |
 | `result.pairs[]` | per pair: both products, prices, `material_score_w/m`, `price_per_quality_w/m`, `gap_pct`, `score`, `fair_price_w`, `match_confidence`, `match_reason` |
 
-## 5. Data
+## 6. Data
 
-- **Real catalogues:** H&M Austria (Lucía) and Bershka (Jessica), collected by hand because the shops block scraping scripts. They can have any columns; ingestion maps them to `Product`.
+- **Real catalogues:** H&M Austria (Lucía), Bershka (Jessica) and Uniqlo (Irena), collected by hand because the shops block scraping scripts. They can have any columns; ingestion maps them to `Product`.
 - **Synthetic catalogues** are generated from these real examples, with planned cases (fair brand, pink tax, same price with cheaper material) and a **ground-truth file** with the correct pairs for the F1 check.
 - Source files live in `data/`; a seed step loads them into PostgreSQL before the demo (ADR-006). PostgreSQL 16 with a persistent volume is the store for catalogues, audits and reports.
 
-## 6. Proposed AI metrics (to agree with the team)
+## 7. AI metrics
+
+Emitted by the matching agent on the API's `/metrics` (so Prometheus scrapes them automatically):
 
 | Metric | Type | Labels |
 |---|---|---|
 | `fairtag_matching_duration_seconds` | histogram | `tier` |
 | `fairtag_matched_pairs` | histogram | `tier` |
 | `fairtag_match_confidence` | histogram | `tier` |
-| `fairtag_audits_total` | counter | `tier`, `cache_hit` |
-| `fairtag_equity_score` | histogram | – |
+| `fairtag_matching_fallbacks_total` | counter | `kind` (`large_to_small`, `rule_based`) |
+
+Proposed for the orchestrator, to agree with Lucía: `fairtag_audits_total` (counter, labels `tier`, `cache_hit`) and `fairtag_equity_score` (histogram of catalogue scores).
 
 ## Decisions
 

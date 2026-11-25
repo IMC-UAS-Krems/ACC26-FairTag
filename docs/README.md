@@ -75,7 +75,7 @@ UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs:
 | **FairTag API / Orchestrator** (FastAPI) | Central decision point: cache lookup → carbon tier → route (full report now or queued) | Lucía (skeleton), team |
 | **Carbon Controller** | Grid carbon intensity from Electricity Maps (zone AT) or a simulated signal; decides GREEN / AMBER / RED | Jessica |
 | **Scaler (scaling hook)** | The only component allowed to change `llm-large` through the Kubernetes API: scale it (0 ↔ 1, `POST /scale`) and move it to another zone (`POST /move`); called by the Carbon Controller | Lucía |
-| **Matching agent** | LLM agent (via Ollama, large or small model) that pairs women's/men's products. `TODO: confirm framework (LangGraph?)` | Irena |
+| **Matching agent** | "FairTag Matchmaker": LLM agent (via Ollama, large or small model) that pairs women's/men's products in visible steps, with fallbacks; plain Python, no agent framework (`services/api/src/fairtag/matching.py`, [design](data-ai/data-ai-design.md)) | Irena |
 | **Scoring engine** | Deterministic weighted-material formula (`services/api/src/fairtag/scoring.py`, [design](data-ai/data-ai-design.md)) | Irena |
 | **Report Generator** | Plotly charts, statistics and suggestions (clean grid only) | Jessica |
 | **Report CronJob** | Picks up PENDING reports and processes them when the Carbon Controller allows it | Jessica (script), Lucía (manifest) |
