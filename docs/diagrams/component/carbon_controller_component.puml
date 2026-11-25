@@ -1,0 +1,60 @@
+@startuml carbon_controller_component
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 14
+skinparam ArrowColor #000000
+skinparam ArrowFontSize 13
+skinparam nodesep 40
+skinparam ranksep 90
+skinparam component {
+  BackgroundColor #F1F1F1
+  BorderColor #555555
+}
+skinparam rectangle {
+  BackgroundColor #FFFFFF
+  BorderColor #555555
+  FontStyle bold
+}
+skinparam cloud {
+  BackgroundColor #F1F1F1
+  BorderColor #555555
+}
+left to right direction
+
+component "Main Orchestrator" as orch
+component "Report CronJob" as cron
+component "Prometheus" as prom
+component "Frontend\n(Streamlit)" as fe
+
+rectangle "Carbon Controller" as cc {
+  component "Policy Engine" as pol
+  component "Signal Provider" as sig
+  component "Zone Selector" as zsel
+  component "Metrics Exporter" as met
+}
+
+cloud "Electricity Maps API" as em
+component "Demo / SLO test" as demo
+component "Scaler" as scal
+component "Kubernetes API" as k8s
+
+orch --> pol : GET /carbon/tier
+pol -[norank]-> orch : Model tier (large / small)
+cron --> pol : GET /carbon/queue-allowed
+pol -[norank]-> cron : Queue allowed (yes / no)
+fe --> pol : GET /carbon/status
+prom --> met : GET /metrics
+pol -[norank]-> met : Level, intensity
+
+pol <-- sig : Carbon intensity
+sig -[norank]-> zsel : Carbon intensity\nper zone
+
+sig --> em : Request grid signal\n(per zone)
+em -[norank]-> sig : Carbon intensity
+demo --> sig : POST /carbon/simulate\n(zone, intensity)
+
+pol --> scal : POST /scale\n(llm-large 0 / 1)
+zsel --> scal : POST /move\n(llm-large to zone)
+scal --> k8s : Scale / change\nnode selector
+@enduml
