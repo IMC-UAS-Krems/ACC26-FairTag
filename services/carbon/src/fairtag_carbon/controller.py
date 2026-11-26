@@ -89,8 +89,12 @@ class CarbonController:
         with self._lock:
             value, source = readings[self._zone]
             self._observe(value, source)
-            if self.settings.zones:
-                self._select_zone({z: v for z, (v, _) in readings.items() if v is not None})
+            if self.settings.zones and self._select_zone({z: v for z, (v, _) in readings.items() if v is not None}):
+                # The new zone was better `confirmations` checks in a row, so its value
+                # is already confirmed: use it for the level now, no new wait.
+                self._intensity, self._source = readings[self._zone]
+                self._reset_level_candidate()
+                self._set_level(self._classify(self._intensity))
 
     def simulate(self, intensity: float, zone: str | None = None) -> dict:
         """Set a value by hand (demo, SLO test). It is used right away."""
@@ -185,10 +189,11 @@ class CarbonController:
         self._scale(0 if level == "RED" else 1, f"level {level}")
 
     # ---------------------------------------------------- zone selector
-    def _select_zone(self, values: dict[str, float]) -> None:
+    def _select_zone(self, values: dict[str, float]) -> bool:
+        """Maybe move llm-large. True if it moved in this check."""
         s = self.settings
         if not values:
-            return
+            return False
         best = min(values.values())
         # Lowest CO2 wins; zones less than `zone_min_advantage` from the best count as a tie -> cheapest wins.
         close = [z for z, v in values.items() if v - best < s.zone_min_advantage]
@@ -197,23 +202,25 @@ class CarbonController:
         current = values.get(self._zone)
         if target == self._zone or (current is not None and current - values[target] < s.zone_min_advantage):
             self._move_target, self._move_count = None, 0
-            return
+            return False
 
         if target == self._move_target:
             self._move_count += 1
         else:
             self._move_target, self._move_count = target, 1
         if self._move_count < s.confirmations:
-            return
+            return False
         now = self._clock()
         if self._last_move is not None and now - self._last_move < s.zone_cooldown_s:
-            return  # cooldown: try again at the next check
+            return False  # cooldown: try again at the next check
 
-        if self._move(target):
-            log.info("moved %s: %s -> %s", LARGE_MODEL, self._zone, target)
-            self._zone, self._last_move = target, now
-            self._move_target, self._move_count = None, 0
-            self._c_switches.inc()
+        if not self._move(target):
+            return False
+        log.info("moved %s: %s -> %s", LARGE_MODEL, self._zone, target)
+        self._zone, self._last_move = target, now
+        self._move_target, self._move_count = None, 0
+        self._c_switches.inc()
+        return True
 
     # ---------------------------------------------------------- scaler
     def _post(self, path: str, body: dict) -> httpx.Response | None:

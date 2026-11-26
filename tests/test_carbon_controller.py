@@ -430,8 +430,8 @@ def test_move_request_format_and_counter():
     em.values.update({"AT": 300, "NO": 100, "PL": 600})
     run_checks(controller, clock, 2)
 
-    path, body, token = scaler.calls[-1]
-    assert path == "/move"
+    # The move is followed by /scale, because NO's GREEN level is used right away.
+    path, body, token = next(call for call in scaler.calls if call[0] == "/move")
     assert (body["deployment"], body["zone"]) == ("llm-large", "NO")
     assert token == "tok"
     assert "carbon_zone_switches_total 1.0" in client_for(controller).get("/metrics").text
@@ -456,6 +456,18 @@ def test_level_follows_the_zone_llm_large_runs_in():
     em.values.update({"AT": 300, "NO": 85, "PL": 600})
     run_checks(controller, clock, 3)  # move to NO, then read NO
     assert controller.status()["intensity"] == 85
+
+
+def test_level_uses_new_zone_right_after_the_move():
+    """Found in the live demo: after a move the level kept the old zone's value
+    and waited 2 more readings. The new zone was already better twice in a row,
+    so its value counts as confirmed: the level changes in the same check."""
+    controller, em, _, clock = zone_controller()
+    em.values.update({"AT": 300, "NO": 85, "PL": 600})  # AT is AMBER, NO is GREEN
+    run_checks(controller, clock, 2)  # second check -> move to NO
+    status = controller.status()
+    assert status["zone"] == "NO"
+    assert (status["level"], status["intensity"]) == ("GREEN", 85)
 
 
 def test_electricity_maps_down_for_one_zone_uses_its_simulated_value():
