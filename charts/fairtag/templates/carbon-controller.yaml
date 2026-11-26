@@ -38,6 +38,11 @@ spec:
                 secretKeyRef:
                   name: fairtag-secrets
                   key: SCALER_TOKEN
+            - name: ELECTRICITYMAPS_API_KEY # empty = simulated values only (ADR-017)
+              valueFrom:
+                secretKeyRef:
+                  name: fairtag-secrets
+                  key: ELECTRICITYMAPS_API_KEY
           {{- include "fairtag.httpProbes" . | nindent 10 }}
           resources:
             {{- toYaml .Values.carbon.resources | nindent 12 }}

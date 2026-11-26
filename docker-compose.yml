@@ -58,6 +58,14 @@ services:
       CARBON_SIMULATED_INTENSITY: "200"
       CARBON_GREEN_BELOW: "150"
       CARBON_RED_ABOVE: "300"
+      CARBON_CONFIRMATIONS: "2"
+      CARBON_POLL_INTERVAL_S: "300"
+      CARBON_ZONE_MIN_ADVANTAGE: "50"
+      CARBON_ZONE_COOLDOWN_S: "900"
+      CARBON_ZONE_PRICES: "AT:0.20,NO:0.15,PL:0.18"
+      ELECTRICITYMAPS_URL: https://api.electricitymap.org/v3
+      # From your shell or a git-ignored .env file; empty = simulated values only
+      ELECTRICITYMAPS_API_KEY: ${ELECTRICITYMAPS_API_KEY:-}
       SCALER_URL: http://scaler:8000
       SCALER_TOKEN: dev-token
     ports:

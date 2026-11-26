@@ -20,6 +20,9 @@ secrets:
   postgresUser: fairtag
   postgresPassword: "" # required
   scalerToken: "" # optional: empty = generated on first install and kept
+  # optional: empty = the Carbon Controller uses only simulated values (ADR-017).
+  # Set it once with --set or in values.local.yaml; upgrades keep the stored key.
+  electricityMapsApiKey: ""
 
 # Shared, non-secret configuration -> ConfigMap fairtag-config
 config:
@@ -79,7 +82,14 @@ carbon:
   nodePort: 30081 # demo: POST /carbon/simulate from the laptop
   greenBelow: "150" # gCO2/kWh, docs/carbon/carbon-design.md
   redAbove: "300"
-  simulatedIntensity: "200"
+  simulatedIntensity: "200" # start value for every zone, used when Electricity Maps gives nothing
+  confirmations: "2" # real readings in a row before the level changes (2 x 5 min)
+  pollIntervalS: "300" # one reading every 5 minutes (lower it for a faster demo)
+  # Zone switch (carbon-design.md, section 5); only used with zones.enabled=true
+  zoneMinAdvantage: "50" # gCO2/kWh a zone must be better to move there (also the price tie-break range)
+  zoneCooldownS: "900" # max. one move every 15 minutes
+  zonePrices: "AT:0.20,NO:0.15,PL:0.18" # simulated electricity price per zone (EUR/kWh), tie-breaker only
+  electricityMapsUrl: https://api.electricitymap.org/v3 # the API key is in secrets.electricityMapsApiKey
   resources:
     requests: { cpu: 50m, memory: 96Mi }
     limits: { cpu: 250m, memory: 192Mi }
