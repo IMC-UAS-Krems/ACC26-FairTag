@@ -115,6 +115,34 @@ Example:
 
 Decision: [ADR-018](../adr/ADR-018-zone-switch.md)
 
+## Demo
+
+`scripts/carbon_demo.py` tells the carbon-aware story live, step by step. It waits for Enter after each step and prints one sentence for the audience:
+
+1. **Start:** current level, model tier, whether reports may run, llm-large replicas
+2. **Dirty grid:** simulates 400 gCO₂/kWh → RED, small model, no reports, llm-large 0 replicas
+3. **Clean grid:** simulates 80 gCO₂/kWh → GREEN, large model, reports allowed, llm-large 1 replica
+4. **Zone switch** (only with `--zones`): AT 250, NO 80 → llm-large moves to NO
+
+How to run it:
+
+```bash
+# docker compose (Carbon on localhost:8001, Scaler on localhost:8002, token dev-token)
+docker compose up -d
+python3 scripts/carbon_demo.py
+
+# minikube: first make the services reachable on localhost (second terminal)
+scripts/open_ports.sh
+python3 scripts/carbon_demo.py --zones \
+  --scaler-token "$(kubectl get secret -n fairtag fairtag-secrets -o jsonpath='{.data.SCALER_TOKEN}' | base64 -d)"
+```
+
+- `--no-pause` runs all steps without waiting (rehearsal). `--carbon-url`, `--scaler-url` and `--scaler-token` (or the env vars `CARBON_URL`, `SCALER_URL`, `SCALER_TOKEN`) change the addresses.
+- If the Carbon Controller does not answer, the script stops with a hint. If only the Scaler does not answer, it goes on and shows "not available" for llm-large.
+- `scripts/open_ports.sh` now also forwards the Scaler to `localhost:8002`, so the demo can show the llm-large replicas on minikube.
+- Zone switch: docker compose has no zones, so use `--zones` only on minikube with `zones.enabled=true` (`scripts/minikube_zones.sh`). Leave the Electricity Maps key empty for the demo, otherwise real values replace the simulated ones at each check.
+- For the presentation, set the check interval to 30 s with `--set carbon.pollIntervalS=30` (Helm) or `CARBON_POLL_INTERVAL_S: "30"` in `docker-compose.yml`; the zone switch then shows up after about one minute instead of ten, because the controller only moves llm-large when the other zone is better at 2 checks in a row (one good reading could be a short spike, and restarting the model also costs energy).
+
 ## Decisions (ADRs)
 
 | ADR | Decision |
