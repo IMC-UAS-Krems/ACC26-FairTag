@@ -82,11 +82,15 @@ def test_main_without_reports_db_exits_cleanly(caplog):
 
 
 def test_main_runs_real_orchestrator_with_fakes():
-    from test_report_queue import FakeGenerator, FakeStore, three_reports
+    from datetime import UTC, datetime, timedelta
+
+    from test_report_queue import FakeGenerator, FakeStore, audit
 
     from fairtag.orchestrator import Orchestrator
 
-    store, gen = FakeStore(three_reports()), FakeGenerator()
+    now = datetime.now(UTC)  # main() uses the real clock
+    store = FakeStore([audit("new", now - timedelta(hours=1)), audit("oldest", now - timedelta(hours=30))])
+    gen = FakeGenerator()
     orch = Orchestrator(Settings(), store, None, None, None, None, gen)
     assert worker.main(Settings(), _controller(False), orch) == 0
     assert gen.calls == [("oldest", "small")]

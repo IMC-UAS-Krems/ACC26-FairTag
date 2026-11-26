@@ -13,6 +13,7 @@ import sys
 import httpx
 
 from fairtag.config import Settings, get_settings
+from fairtag.domain import ModelTier
 from fairtag.orchestrator import Orchestrator
 
 log = logging.getLogger("fairtag.worker")
@@ -37,7 +38,7 @@ def queue_allowed(settings: Settings, client: httpx.Client | None = None) -> boo
     return bool(data.get("allowed"))
 
 
-def get_tier(settings: Settings, client: httpx.Client | None = None) -> str:
+def get_tier(settings: Settings, client: httpx.Client | None = None) -> ModelTier:
     """Ask the Carbon Controller `GET /carbon/tier`; unreachable = AMBER = "small"."""
     client = client or httpx.Client(timeout=settings.http_timeout_s)
     try:
@@ -46,8 +47,8 @@ def get_tier(settings: Settings, client: httpx.Client | None = None) -> str:
         tier = resp.json().get("tier")
     except (httpx.HTTPError, ValueError) as exc:
         log.warning("carbon controller unreachable (%s); using the small model", exc)
-        return "small"
-    return "large" if tier == "large" else "small"
+        return ModelTier.SMALL
+    return ModelTier.LARGE if tier == "large" else ModelTier.SMALL
 
 
 def build_orchestrator(settings: Settings) -> Orchestrator | None:

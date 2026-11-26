@@ -1,8 +1,7 @@
 """Report queue (UC2): 24 h rule, per-report error handling, per-run limit and queue metrics.
 
-The Reports DB (Irena) and the report generator (Jessica, task 9) don't exist
-yet, so both are replaced by small in-memory fakes that follow the interfaces
-in fairtag.reports.
+The real Reports DB (Irena, fairtag.interfaces.ReportStore) and the report
+generator (Jessica, task 9) are replaced by small in-memory fakes.
 """
 
 import logging
@@ -12,8 +11,9 @@ from datetime import UTC, datetime, timedelta
 from prometheus_client import REGISTRY
 
 from fairtag.config import Settings
+from fairtag.domain import AuditRecord, AuditStatus, ModelTier
 from fairtag.orchestrator import Orchestrator
-from fairtag.reports import PendingReport, update_queue_metrics
+from fairtag.reports import update_queue_metrics
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 
@@ -22,25 +22,49 @@ def hours_ago(h: float) -> datetime:
     return NOW - timedelta(hours=h)
 
 
+def audit(audit_id: str, created_at: datetime, status: AuditStatus = AuditStatus.REPORT_PENDING) -> AuditRecord:
+    return AuditRecord(
+        audit_id=audit_id,
+        brand_id="uniqlo",
+        catalogue_version="v1",
+        status=status,
+        created_at=created_at,
+        model_tier=ModelTier.SMALL,
+        result={"audit_id": audit_id, "score": 0.8},
+    )
+
+
 class FakeStore:
-    """In-memory Reports DB: PENDING reports, saved results, saved reports."""
+    """In-memory Reports DB with the methods of fairtag.interfaces.ReportStore that the queue uses."""
 
-    def __init__(self, pending: list[PendingReport], fail_save: set[str] | None = None):
-        self.pending = {p.audit_id: p for p in pending}
-        self.saved: dict[str, object] = {}
+    def __init__(self, audits: list[AuditRecord], fail_save: set[str] | None = None):
+        self.audits = {a.audit_id: a for a in audits}
         self.fail_save = fail_save or set()
+        self.limits: list[int] = []
 
-    def list_pending(self) -> list[PendingReport]:
-        return list(self.pending.values())  # deliberately not sorted
+    def _pending(self) -> list[AuditRecord]:
+        pending = [a for a in self.audits.values() if a.status == AuditStatus.REPORT_PENDING]
+        return sorted(pending, key=lambda a: a.created_at)
 
-    def load_results(self, audit_id: str) -> dict:
-        return {"audit_id": audit_id, "score": 0.8}
+    def list_pending(self, limit: int = 10) -> list[AuditRecord]:
+        self.limits.append(limit)
+        return self._pending()[:limit]
 
-    def save_report(self, audit_id: str, report: object) -> None:
+    def get(self, audit_id: str) -> AuditRecord | None:
+        return self.audits.get(audit_id)
+
+    def save_report(self, audit_id: str, report: dict) -> None:
         if audit_id in self.fail_save:
             raise OSError("disk full")
-        self.saved[audit_id] = report
-        del self.pending[audit_id]  # status COMPLETED
+        self.audits[audit_id] = replace(self.audits[audit_id], status=AuditStatus.COMPLETE, report=report)
+
+    def pending_stats(self, now: datetime) -> tuple[int, float]:
+        pending = self._pending()
+        return len(pending), (now - pending[0].created_at).total_seconds() if pending else 0.0
+
+    @property
+    def pending(self) -> set[str]:
+        return {a.audit_id for a in self._pending()}
 
 
 class FakeGenerator:
@@ -48,8 +72,8 @@ class FakeGenerator:
         self.calls: list[tuple[str, str]] = []
         self.fail_for = fail_for or set()
 
-    def generate(self, results: dict, tier: str) -> dict:
-        audit_id = results["audit_id"]
+    def generate(self, result: dict, tier: ModelTier) -> dict:
+        audit_id = result["audit_id"]
         self.calls.append((audit_id, tier))
         if audit_id in self.fail_for:
             raise RuntimeError("LLM timeout")
@@ -72,12 +96,8 @@ def gauge(name: str) -> float:
     return REGISTRY.get_sample_value(name)
 
 
-def three_reports() -> list[PendingReport]:
-    return [
-        PendingReport("new", hours_ago(1)),
-        PendingReport("oldest", hours_ago(30)),
-        PendingReport("middle", hours_ago(5)),
-    ]
+def three_reports() -> list[AuditRecord]:
+    return [audit("new", hours_ago(1)), audit("oldest", hours_ago(30)), audit("middle", hours_ago(5))]
 
 
 # 1
@@ -100,12 +120,12 @@ def test_not_green_only_reports_older_than_24h_with_small_model():
     done = make(store, gen).process_pending_reports(queue_allowed=False, tier="large", now=NOW)
     assert gen.calls == [("oldest", "small")]  # even if the tier says "large"
     assert done == 1
-    assert set(store.pending) == {"new", "middle"}  # still PENDING
+    assert store.pending == {"new", "middle"}  # still PENDING
 
 
 # 5
 def test_exactly_24h_counts_as_waited_long_enough():
-    store, gen = FakeStore([PendingReport("a", hours_ago(24)), PendingReport("b", hours_ago(23.99))]), FakeGenerator()
+    store, gen = FakeStore([audit("a", hours_ago(24)), audit("b", hours_ago(23.99))]), FakeGenerator()
     make(store, gen).process_pending_reports(queue_allowed=False, tier="small", now=NOW)
     assert gen.calls == [("a", "small")]
 
@@ -115,8 +135,10 @@ def test_reports_are_saved_completed_and_counted():
     store, gen = FakeStore(three_reports()), FakeGenerator()
     done = make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
     assert done == 3
-    assert store.pending == {}
-    assert store.saved["oldest"] == {"audit_id": "oldest", "tier": "large"}
+    assert store.pending == set()
+    saved = store.get("oldest")
+    assert saved.status == AuditStatus.COMPLETE
+    assert saved.report == {"audit_id": "oldest", "tier": "large"}
 
 
 # 7
@@ -125,7 +147,7 @@ def test_failing_generation_is_logged_stays_pending_and_next_continues(caplog):
     with caplog.at_level(logging.ERROR, logger="fairtag.orchestrator"):
         done = make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
     assert done == 2
-    assert set(store.pending) == {"middle"}
+    assert store.pending == {"middle"}
     assert [a for a, _ in gen.calls] == ["oldest", "middle", "new"]
     assert "middle" in caplog.text
 
@@ -136,7 +158,7 @@ def test_failing_save_is_logged_stays_pending_and_next_continues(caplog):
     with caplog.at_level(logging.ERROR, logger="fairtag.orchestrator"):
         done = make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
     assert done == 2
-    assert set(store.pending) == {"oldest"}
+    assert store.pending == {"oldest"}
     assert "oldest" in caplog.text
 
 
@@ -168,13 +190,14 @@ def test_metrics_are_updated_even_when_nothing_may_run():
 
 # 17 (Jessica's addition): max. reports per run, oldest first, rest waits
 def test_max_reports_per_run_takes_oldest_and_rest_waits():
-    pending = [PendingReport(f"r{i}", hours_ago(i)) for i in range(1, 6)]  # r5 is the oldest
+    pending = [audit(f"r{i}", hours_ago(i)) for i in range(1, 6)]  # r5 is the oldest
     store, gen = FakeStore(pending), FakeGenerator()
     settings = replace(Settings(), max_reports_per_run=2)
     done = make(store, gen, settings).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
     assert done == 2
     assert [a for a, _ in gen.calls] == ["r5", "r4"]
-    assert set(store.pending) == {"r1", "r2", "r3"}
+    assert store.limits == [2]  # the limit is passed to the store's list_pending()
+    assert store.pending == {"r1", "r2", "r3"}
 
 
 def test_max_reports_per_run_default_is_10():
@@ -189,6 +212,33 @@ def test_max_reports_per_run_can_be_set_by_environment(monkeypatch):
 
 
 def test_update_queue_metrics_default_time_is_now():
-    store = FakeStore([PendingReport("x", datetime.now(UTC) - timedelta(seconds=60))])
+    store = FakeStore([audit("x", datetime.now(UTC) - timedelta(seconds=60))])
     update_queue_metrics(store)
     assert 59 <= gauge("fairtag_oldest_pending_report_age_seconds") < 120
+
+
+def test_report_no_longer_pending_is_skipped():
+    """list_pending() and get() are two reads: the audit may be complete in between."""
+    store, gen = FakeStore([audit("a", hours_ago(2))]), FakeGenerator()
+
+    def get_already_complete(audit_id):
+        return replace(store.audits[audit_id], status=AuditStatus.COMPLETE)
+
+    store.get = get_already_complete
+    done = make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
+    assert done == 0
+    assert gen.calls == []
+
+
+def test_unknown_audit_is_skipped():
+    store, gen = FakeStore([audit("a", hours_ago(2))]), FakeGenerator()
+    store.get = lambda audit_id: None
+    assert make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW) == 0
+    assert gen.calls == []
+
+
+def test_generator_gets_saved_result_and_model_tier():
+    store, gen = FakeStore([audit("a", hours_ago(2))]), FakeGenerator()
+    make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
+    assert gen.calls == [("a", ModelTier.LARGE)]
+    assert isinstance(gen.calls[0][1], ModelTier)
