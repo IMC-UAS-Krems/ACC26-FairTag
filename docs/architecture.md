@@ -94,7 +94,7 @@ Web scraping live fashion websites presents legal constraints and anti-scraping 
 
 ## Architecturally significant use cases
 
-### UC1: Primary Workflow
+### UC1: Analyse brand
 
 | | |
 |---|---|
@@ -102,7 +102,7 @@ Web scraping live fashion websites presents legal constraints and anti-scraping 
 | **Main flow** | Clean Energy Grid: Analyzes the catalog and returns the full report |
 | **Alternative** | Branching; High Carbon Grid = safes the score & queues the processing |
 
-### UC2: Process Queued Reports
+### UC2: Process pending reports
 
 | | |
 |---|---|
@@ -110,7 +110,7 @@ Web scraping live fashion websites presents legal constraints and anti-scraping 
 | **Main flow** | Checks for pending reports > process them when the energy is clean |
 | **Significant** | Higher control about the energy usage |
 
-### UC3: Retrieve already processed results
+### UC3: View audit or report
 
 | | |
 |---|---|

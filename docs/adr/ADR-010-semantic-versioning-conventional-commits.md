@@ -1,7 +1,8 @@
 # ADR-010: Version numbers from Conventional Commits
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 23.11.2026
+- **Implementation (28.11.2026):** Done. `scripts/next_version.py` and `release.yaml`, tests in `tests/test_pipeline_scripts.py`. First release: v0.1.0.
 
 ## Context
 

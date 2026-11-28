@@ -1,50 +1,48 @@
 @startuml sequence_diagram2
-title Process queued reports
+title Process pending reports (UC2)
 autonumber
+skinparam shadowing false
 
-participant "Report CronJob\n(Kubernetes, every 5 min)" as Cron
-participant "Main Orchestrator" as Main
-database "Reports DB" as Reports
+participant "Report Worker\n(every 5 min)" as Worker
 participant "Carbon Controller" as Carbon
-participant "LLM Orchestrator" as LLMOrch
-participant "Report Insights Generator" as Insights
-participant "LLM Model Router" as ModelRouter
-participant "LLM Model" as LLM
+participant "Main Orchestrator" as Main
 participant "Report Generator" as ReportGen
+database "Audit Data Store\n(PostgreSQL)" as Store
 
-Cron -> Carbon : GET /carbon/queue-allowed
-Carbon --> Cron : {"allowed": true/false, "reason": ...}
+Worker -> Carbon : GET /carbon/queue-allowed
+Carbon --> Worker : allowed (yes / no)
+Worker -> Carbon : GET /carbon/tier
+Carbon --> Worker : tier (large / small)
 note right of Carbon
-  allowed = level GREEN, or a report has
-  waited 24 h (then the small model is used).
-  Controller unreachable = not allowed (AMBER).
+  Controller unreachable:
+  queue not allowed, tier small.
 end note
 
-alt Queue not allowed (AMBER / RED)
-    Cron -> Cron : Leave reports PENDING, exit
-else Queue allowed
-    Cron -> Main : Process pending reports
-    Main -> Reports : Retrieve PENDING analyses
-    Reports --> Main : Pending analysis records
+Worker -> Main : processPendingReports(allowed, tier)
+Main -> Store : listPending()
+Store --> Main : pending reports
 
-    loop For each pending analysis
-        Main -> Reports : Load saved score, matches and statistics
-        Reports --> Main : Saved analysis results
-
-        Main -> LLMOrch : Generate findings and suggestions
-        LLMOrch -> Insights : Interpret saved results
-        Insights -> ModelRouter : Request inference
-        ModelRouter -> LLM : Generate findings
-        LLM --> ModelRouter : Findings text
-        ModelRouter --> Insights : Generated text
-        Insights --> LLMOrch : Findings and suggestions
-        LLMOrch --> Main : Validated insights
-
-        Main -> ReportGen : Generate graphs and full report
-        ReportGen --> Main : Report file
-
-        Main -> Reports : Save report and set status COMPLETED
-        Reports --> Main : Update confirmation
-    end
+Main -> Main : sort oldest first
+opt queue not allowed (AMBER / RED)
+    Main -> Main : keep only reports waiting 24 h or more,\nuse tier small
 end
+Main -> Main : take at most N reports\n(the rest waits for the next run)
+
+loop for each report in the batch
+    Main -> Store : loadResults(audit id)
+    Store --> Main : score, pairs, statistics
+    Main -> ReportGen : generate full report(results, tier)
+    ReportGen --> Main : full report
+    Main -> Store : saveReport(audit id, report)
+    Store --> Main : status complete
+end
+
+Main -> Main : update queue metrics\n(pending count, oldest age)
+Main --> Worker : number of completed reports
+
+note over Main, Store
+  Matching and scoring are not repeated:
+  the saved results are reused.
+  A failing report stays pending.
+end note
 @enduml

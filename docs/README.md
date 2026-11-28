@@ -240,7 +240,7 @@ Or just the Python part: `pip install --only-binary=cryptography -r requirements
 ---
 
 ## Architecture decisions
-One file per decision in [`adr/`](adr/), all in the same format: context, options, decision, trade-offs (including sustainability) and consequences.
+One file per decision in [`adr/`](adr/), all in the same format: context, options, decision, trade-offs (including sustainability) and consequences. Each ADR also has an **Implementation** line saying what is built and what is still missing.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -250,16 +250,16 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 | [ADR-004](adr/ADR-004-audit-result-caching.md) | Cache audit results in the database | Accepted (Checkpoint 1) |
 | [ADR-005](adr/ADR-005-llm-matching-deterministic-scoring.md) | LLM for matching, fixed formula for scoring | Accepted (Checkpoint 1) |
 | [ADR-006](adr/ADR-006-preloaded-synthetic-catalogues.md) | Preloaded synthetic catalogues | Accepted (Checkpoint 1) |
-| [ADR-007](adr/ADR-007-containers-kubernetes-helm.md) | Containers on Kubernetes (minikube), deployed with Helm | Proposed |
-| [ADR-008](adr/ADR-008-scaling-hook-least-privilege.md) | Separate scaling hook with least-privilege RBAC | Proposed |
-| [ADR-009](adr/ADR-009-cicd-github-actions.md) | CI/CD with GitHub Actions on a self-hosted runner | Proposed |
-| [ADR-010](adr/ADR-010-semantic-versioning-conventional-commits.md) | Version numbers from Conventional Commits | Proposed |
-| [ADR-011](adr/ADR-011-coverage-gate-branch-protection.md) | 90 % test coverage required to merge into main | Proposed |
-| [ADR-012](adr/ADR-012-carbon-aware-deployment-gate.md) | Carbon-aware gate in the deployment pipeline | Proposed |
-| [ADR-013](adr/ADR-013-monitoring-prometheus-grafana.md) | Monitoring with Prometheus and Grafana, provisioned from the repository | Proposed |
-| [ADR-014](adr/ADR-014-persistent-volumes.md) | Persistent volumes for the database and the model cache | Proposed |
+| [ADR-007](adr/ADR-007-containers-kubernetes-helm.md) | Containers on Kubernetes (minikube), deployed with Helm | Accepted |
+| [ADR-008](adr/ADR-008-scaling-hook-least-privilege.md) | Separate scaling hook with least-privilege RBAC | Accepted |
+| [ADR-009](adr/ADR-009-cicd-github-actions.md) | CI/CD with GitHub Actions on a self-hosted runner | Accepted |
+| [ADR-010](adr/ADR-010-semantic-versioning-conventional-commits.md) | Version numbers from Conventional Commits | Accepted |
+| [ADR-011](adr/ADR-011-coverage-gate-branch-protection.md) | 90 % test coverage required to merge into main | Accepted |
+| [ADR-012](adr/ADR-012-carbon-aware-deployment-gate.md) | Carbon-aware gate in the deployment pipeline | Accepted |
+| [ADR-013](adr/ADR-013-monitoring-prometheus-grafana.md) | Monitoring with Prometheus and Grafana, provisioned from the repository | Accepted |
+| [ADR-014](adr/ADR-014-persistent-volumes.md) | Persistent volumes for the database and the model cache | Accepted |
 | [ADR-015](adr/ADR-015-material-weights-in-config.md) | Material weights as configuration, not a database table | Accepted |
-| [ADR-016](adr/ADR-016-zone-switch-infrastructure.md) | Infrastructure for moving the large model between zones | Proposed |
+| [ADR-016](adr/ADR-016-zone-switch-infrastructure.md) | Infrastructure for moving the large model between zones | Accepted |
 | [ADR-017](adr/ADR-017-carbon-signal-source.md) | Electricity Maps as carbon signal with a simulated signal as fallback | Proposed |
 | [ADR-018](adr/ADR-018-zone-switch.md) | Zone switch – move the large model to the greenest zone | Proposed |
 | [ADR-019](adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂ with CodeCarbon plus estimation | Proposed |
@@ -275,8 +275,8 @@ PlantUML sources (`.puml`) are the reference. The PNGs of the first four are fro
 |---|---|---|
 | Component diagram | [component_diagram.puml](diagrams/component/component_diagram.puml) | [PNG](diagrams/component/component_diagram.png) (outdated) |
 | Use case diagram | [use_case_diagram.puml](diagrams/use%20case/use_case_diagram.puml) | [PNG](diagrams/use%20case/use_case_diagram.png) (outdated) |
-| Sequence: request audit report | [sequence_diagram1.puml](diagrams/sequence/sequence_diagram1.puml) | [PNG](diagrams/sequence/sequence_diagram1.png) (outdated) |
-| Sequence: process queued reports | [sequence_diagram2.puml](diagrams/sequence/sequence_diagram2.puml) | [PNG](diagrams/sequence/sequence_diagram2.png) (outdated) |
+| Sequence: analyse brand (UC1) | [sequence_diagram1.puml](diagrams/sequence/sequence_diagram1.puml) | [PNG](diagrams/sequence/sequence_diagram1.png) (outdated) |
+| Sequence: process pending reports (UC2) | [sequence_diagram2.puml](diagrams/sequence/sequence_diagram2.puml) | [PNG](diagrams/sequence/sequence_diagram2.png) (outdated) |
 | Deployment diagram | [deployment_diagram.puml](diagrams/deployment/deployment_diagram.puml) | `TODO` |
 | Sequence: deploy new version | [sequence_deploy_new_version.puml](diagrams/sequence/sequence_deploy_new_version.puml) | `TODO` |
 | Sequence: monitoring alert | [sequence_monitoring_alert.puml](diagrams/sequence/sequence_monitoring_alert.puml) | `TODO` |

@@ -1,7 +1,8 @@
 # ADR-007: Containers on Kubernetes (minikube), deployed with Helm
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 23.11.2026
+- **Implementation (28.11.2026):** Done. One Dockerfile per service (`services/*/Dockerfile`) and the Helm chart `charts/fairtag`, deployed and tested on minikube. Not yet: the frontend (no app yet).
 
 ## Context
 

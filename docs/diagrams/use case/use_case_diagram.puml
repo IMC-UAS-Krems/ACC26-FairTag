@@ -12,81 +12,36 @@ skinparam actor {
 }
 
 actor "Analyst" as Analyst
-actor "Cron Job Scheduler" as Scheduler
-actor "Carbon Intensity API" as CarbonAPI
+actor "Report Scheduler" as Scheduler
+actor "Carbon Intensity Service" as CarbonService
 actor "Developer" as Developer
 actor "Operator" as Operator
 
 rectangle "FairTag System" {
-
-  usecase "Log in with API key" as Login
-  usecase "Analyse Brand" as Analyse
-  usecase "Retrieve Analysis\nor Report" as Retrieve
-
-  usecase "Check Existing Analysis" as Check
-  usecase "Check Carbon\nIntensity" as Carbon
-  usecase "Match Comparable\nProducts" as Match
-  usecase "Calculate Fairness\nScore" as Score
-
-  usecase "Generate Full Report" as FullReport
-  usecase "Generate Findings\nand Suggestions" as Findings
-  usecase "Generate Graphs\nand Export Report" as Graphs
-
-  usecase "Process Pending\nReports" as Pending
-
-  usecase "Reconfigure for\nCarbon Level\n(switch / move large model)" as Reconfigure
-
-  usecase "Deploy New Version" as Deploy
-  usecase "Monitor System\nand Alerts" as Monitor
+  usecase Analyse as "Analyse brand
+  --
+  extension points:
+  full report"
+  usecase "Generate full report now" as FullReport
+  usecase "View audit or report" as View
+  usecase "Process pending reports" as Pending
+  usecase "Adapt to carbon level" as Adapt
+  usecase "Deploy new version" as Deploy
+  usecase "Monitor system" as Monitor
 }
 
 Analyst --> Analyse
-Analyst --> Retrieve
-Analyse ..> Login : <<include>>
-Retrieve ..> Login : <<include>>
+Analyst --> View
 
-Analyse ..> Check : <<include>>
-Analyse ..> Carbon : <<include>>
-Analyse ..> Match : <<include>>
-Analyse ..> Score : <<include>>
-
-FullReport ..> Analyse : <<extend>>
-FullReport ..> Findings : <<include>>
-FullReport ..> Graphs : <<include>>
+FullReport .> Analyse : <<extend>>
+note on link
+  condition: {grid is GREEN}
+  extension point: full report
+end note
 
 Scheduler --> Pending
-Pending ..> Carbon : <<include>>
-Pending ..> FullReport : <<include>>
-
-CarbonAPI --> Carbon
-CarbonAPI --> Reconfigure
-Reconfigure ..> Carbon : <<include>>
-
+CarbonService --> Adapt
 Developer --> Deploy
-Deploy ..> Carbon : <<include>>
 Operator --> Monitor
-
-note right of FullReport
-  Full report is generated when
-  carbon conditions permit it.
-end note
-
-note right of Pending
-  Uses previously saved matching
-  results and scores. Matching
-  and scoring are not repeated.
-end note
-
-note right of Reconfigure
-  RED: large model switched off.
-  Greener zone: large model moved.
-  The analyst keeps working with
-  the small model meanwhile.
-end note
-
-note right of Deploy
-  CI/CD pipeline: deploy is
-  deferred on a RED grid.
-end note
 
 @enduml

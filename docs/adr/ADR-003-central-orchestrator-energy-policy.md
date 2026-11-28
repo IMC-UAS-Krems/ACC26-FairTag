@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (Checkpoint 1)
 - **Date:** 31.10.2026
+- **Implementation (28.11.2026):** Not yet. `services/api/src/fairtag/orchestrator.py` is a skeleton: the steps are written as comments, the methods are empty. Processing of queued reports is in review (PR #7); the audit path is planned for Checkpoint 2.
 
 ## Context
 

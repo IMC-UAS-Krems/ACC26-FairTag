@@ -1,7 +1,8 @@
 # ADR-011: 90 % test coverage required to merge into main
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 23.11.2026
+- **Implementation (28.11.2026):** Coverage gate done: `fail_under = 90` in `pyproject.toml`, checked by CI on every pull request. Branch protection is a repository setting and still has to be switched on.
 
 ## Context
 

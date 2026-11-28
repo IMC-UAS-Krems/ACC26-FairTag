@@ -1,7 +1,8 @@
 # ADR-013: Monitoring with Prometheus and Grafana, provisioned from the repository
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 23.11.2026
+- **Implementation (28.11.2026):** Done: Prometheus and Grafana in the chart, the system-health dashboard and 6 alert rules. Not yet: the carbon and AI dashboards (`carbon.json`, `ai.json`); the report-queue metrics for two alerts are in review (PR #7).
 
 ## Context
 
@@ -43,5 +44,5 @@ One scrape every 5 s for a few targets is a very small load. The dashboards make
 
 ## Consequences
 
-- Metric names are a team interface: `fairtag_http_requests_total`, `fairtag_http_request_duration_seconds`, `carbon_intensity_gco2_per_kwh`, `carbon_level`, `fairtag_scaler_desired_replicas`. Still open: `fairtag_pending_reports` and `fairtag_oldest_pending_report_age_seconds` (needed by two alerts).
+- Metric names are a team interface: `fairtag_http_requests_total`, `fairtag_http_request_duration_seconds`, `carbon_intensity_gco2_per_kwh`, `carbon_level`, `fairtag_scaler_desired_replicas`. The report worker emits `fairtag_pending_reports` and `fairtag_oldest_pending_report_age_seconds` (needed by two alerts; in review in PR #7).
 - The "Monitoring alert" sequence diagram shows the flow from scrape to alert to resolution.

@@ -1,7 +1,8 @@
 # ADR-009: CI/CD with GitHub Actions on a self-hosted runner
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 23.11.2026
+- **Implementation (28.11.2026):** Done. Workflows `ci`, `pr-title`, `release` and `cd` in `.github/workflows/`; the release created v0.1.0. Still open: a permanent self-hosted runner on the demo laptop (without it, release and deploy wait in the queue).
 
 ## Context
 

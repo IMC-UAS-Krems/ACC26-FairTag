@@ -1,100 +1,81 @@
 @startuml sequence_diagram1
-title Request audit report
+title Analyse brand (UC1)
 autonumber
+skinparam shadowing false
 
 actor Analyst
-participant "FastAPI" as API
+participant "FairTag API" as API
 participant "Main Orchestrator" as Main
-database "Reports DB" as Reports
-database "Brand Catalogues" as Catalogues
 participant "Carbon Controller" as Carbon
-participant "LLM Orchestrator" as LLMOrch
-participant "Matching Pairs Agent" as Matcher
-participant "LLM Model Router" as ModelRouter
-participant "LLM large\n(Ollama)" as LLMLarge
-participant "LLM small\n(Ollama)" as LLMSmall
-participant "Material weights\n(config file)" as Weights
+participant "Matching Agent" as Matcher
+participant "Large LLM" as LLMLarge
+participant "Small LLM" as LLMSmall
 participant "Score Calculator" as Calculator
-participant "Report Insights Generator" as Insights
 participant "Report Generator" as ReportGen
+database "Audit Data Store\n(PostgreSQL)" as Store
 
-Analyst -> API : Request analysis(brandName) + API key
-API -> API : Check API key
-API -> Main : analyseBrand(brandName)
+Analyst -> API : analyse brand (API key)
+note right of Analyst
+  The FairTag API routes do not exist yet.
+  The analyst's request and the responses
+  get their REST paths once the API is built.
+end note
+API -> API : resolve brand from API key
+API -> Main : analyseBrand(brand)
 
-Main -> Reports : Check for completed analysis
-Reports --> Main : Existing analysis/status
+Main -> Store : catalogueVersion(brand)
+Store --> Main : version
+Main -> Store : findComplete(brand, version)
+Store --> Main : completed audit or none
 
-alt Completed report exists
-    Main --> API : Return cached result
-    API --> Analyst : Existing score and report
-else No completed report exists
+alt completed audit exists (cache hit)
+    Main --> API : audit (complete)
+    API --> Analyst : score and full report
+
+else no completed audit
     Main -> Carbon : GET /carbon/tier
+    Carbon --> Main : tier (large / small), level
     note right of Carbon
-      The controller polls the grid signal
-      every 5 min and keeps the current level,
-      so this call is answered immediately.
+      Controller unreachable:
+      treated as AMBER (small, report queued).
     end note
-    Carbon --> Main : tier (large / small) + level
 
-    Main -> Catalogues : Load brand catalogue
-    Catalogues --> Main : Product data
+    Main -> Store : loadProducts(brand)
+    Store --> Main : products
 
-    alt GREEN (tier large): full-report mode
-        Main -> LLMOrch : Match products (tier = large)
-        LLMOrch -> Matcher : Find comparable product pairs
-        Matcher -> ModelRouter : Request inference
-        ModelRouter -> LLMLarge : Full-model inference
-        LLMLarge --> ModelRouter : Matching response
-        ModelRouter --> Matcher : Model output
-        Matcher --> LLMOrch : Validated matching pairs
-        LLMOrch --> Main : Matching pairs
+    Main -> Matcher : match(products, tier)
+    Matcher -> Matcher : group by product type,\nshortlist candidates
+    alt tier large and Large LLM running
+        Matcher -> LLMLarge : judge shortlisted pairs
+        LLMLarge --> Matcher : chosen pairs
+    else tier small, or Large LLM switched off
+        Matcher -> LLMSmall : judge shortlisted pairs
+        LLMSmall --> Matcher : chosen pairs
+    end
+    Matcher -> Matcher : validate answers\n(rule-based fallback)
+    Matcher --> Main : pairs, model used
 
-        Main -> Weights : Material values
-        Weights --> Main : linen 9, cotton 6, ...
+    Main -> Calculator : scoreCatalogue(brand, pairs)
+    Calculator -> Calculator : material scores, gaps,\nequity score
+    Calculator --> Main : catalogue score
 
-        Main -> Calculator : Calculate score(pairs, weights)
-        Calculator --> Main : Score and statistics
-
-        Main -> LLMOrch : Generate findings from results
-        LLMOrch -> Insights : Explain findings and suggest improvements
-        Insights -> ModelRouter : Request report-insight inference
-        ModelRouter -> LLMLarge : Generate findings
-        LLMLarge --> ModelRouter : Findings text
-        ModelRouter --> Insights : Generated text
-        Insights --> LLMOrch : Findings and suggestions
-        LLMOrch --> Main : Validated report insights
-
-        Main -> ReportGen : Create graphs and full report
-        ReportGen --> Main : Report file and graph references
-
-        Main -> Reports : Save score, results and completed report
-        Reports --> Main : Save confirmation
-
-        Main --> API : Score and full report
-        API --> Analyst : Full analysis result
-
-    else AMBER / RED (tier small): score-only mode
-        Main -> LLMOrch : Match products (tier = small)
-        LLMOrch -> Matcher : Find comparable product pairs
-        Matcher -> ModelRouter : Request inference
-        ModelRouter -> LLMSmall : Efficient-model inference
-        LLMSmall --> ModelRouter : Matching response
-        ModelRouter --> Matcher : Model output
-        Matcher --> LLMOrch : Validated matching pairs
-        LLMOrch --> Main : Matching pairs
-
-        Main -> Weights : Material values
-        Weights --> Main : linen 9, cotton 6, ...
-
-        Main -> Calculator : Calculate score(pairs, weights)
-        Calculator --> Main : Score and statistics
-
-        Main -> Reports : Save score, intermediate results,\nand mark full report PENDING
-        Reports --> Main : Save confirmation
-
-        Main --> API : Score and analysis ID
-        API --> Analyst : Score only (report pending)
+    alt grid GREEN
+        Main -> ReportGen : generate full report(score)
+        ReportGen --> Main : full report
+        Main -> Store : saveAudit(score, pairs, complete, report)
+        Store --> Main : audit id
+        Main --> API : audit (complete)
+        API --> Analyst : score and full report
+    else grid AMBER / RED
+        Main -> Store : saveAudit(score, pairs, report pending)
+        Store --> Main : audit id
+        Main --> API : audit (report pending)
+        API --> Analyst : score and audit id (report pending)
     end
 end
+
+note over Main, ReportGen
+  Whether the report text uses an LLM
+  is still open (ADR-021).
+end note
 @enduml

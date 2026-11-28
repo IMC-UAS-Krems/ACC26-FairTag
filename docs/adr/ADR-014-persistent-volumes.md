@@ -1,7 +1,8 @@
 # ADR-014: Persistent volumes for the database and the model cache
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 23.11.2026
+- **Implementation (28.11.2026):** Done: persistent volumes for PostgreSQL and the model cache in the chart. Not yet: the persistence test (N4) on the cluster.
 
 ## Context
 
