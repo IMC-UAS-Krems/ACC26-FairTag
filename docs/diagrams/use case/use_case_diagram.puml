@@ -30,8 +30,8 @@ rectangle "FairTag System" {
   usecase "Monitor system" as Monitor
 }
 
-Analyst --> Analyse
-Analyst --> View
+Analyst -- Analyse
+Analyst -- View
 
 FullReport .> Analyse : <<extend>>
 note on link
@@ -39,9 +39,9 @@ note on link
   extension point: full report
 end note
 
-Scheduler --> Pending
-CarbonService --> Adapt
-Developer --> Deploy
-Operator --> Monitor
+Scheduler -- Pending
+CarbonService -- Adapt
+Developer -- Deploy
+Operator -- Monitor
 
 @enduml

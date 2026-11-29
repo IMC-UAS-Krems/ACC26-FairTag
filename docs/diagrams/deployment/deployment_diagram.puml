@@ -76,7 +76,7 @@ node "Demo laptop" as Laptop <<device>> {
       node "llm-large pod (0 or 1)" as LargePod <<pod>> {
         artifact "Ollama + llama3.2:3b" as LargeImg
       }
-      storage "large model cache\n(one per zone node)" as LargeCache <<host volume>>
+      storage "large model cache\n(zone mode: host folder per zone node,\nsingle-node mode: PVC)" as LargeCache <<volume>>
     }
   }
 }
@@ -88,7 +88,7 @@ Chart ..> Cluster : <<deploy>>
 
 ' ---------------------------------------------------------------- communication paths
 Browser -- FrontPod : HTTP «planned»
-Browser -- ApiPod : HTTP + API key\n(until the frontend exists)
+Browser -- ApiPod : HTTP + API key «planned»\n(until the frontend exists)
 FrontPod -- ApiPod : HTTP «planned»
 ApiPod -- PgPod : SQL
 WorkerPod -- PgPod : SQL

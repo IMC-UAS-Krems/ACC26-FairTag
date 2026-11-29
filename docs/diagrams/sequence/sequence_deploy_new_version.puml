@@ -4,6 +4,7 @@ autonumber
 skinparam shadowing false
 
 actor Developer
+actor "Teammate\n(reviewer)" as Reviewer
 participant "GitHub" as GitHub
 participant "PR title check\n(self-hosted runner)" as Title
 participant "CI\n(self-hosted runner)" as CI
@@ -28,9 +29,11 @@ else
     CI --> GitHub : status "CI passed"
 end
 
-alt coverage < 90 %, bad PR title or any check fails
-    GitHub --> Developer : merge blocked (branch protection on main)
-else all checks pass
+Reviewer -> GitHub : review pull request\n(approve or request changes)
+
+alt not approved, or a check fails\n(coverage < 90 %, bad PR title, ...)
+    GitHub --> Developer : merge blocked\n(branch protection: approval and checks)
+else approved by 1 teammate and all checks pass
     Developer -> GitHub : "Squash and merge" (PR title = one commit on main)
     GitHub -> Release : trigger on push to main
     Release -> Release : analyse commits since last tag\nfix -> patch, feat -> minor, breaking -> major
@@ -42,7 +45,7 @@ else all checks pass
         GitHub --> Release : release created
         Release -> CD : start deploy job (version X.Y.Z)
 
-        CD -> Carbon : GET /carbon/status (via kubectl proxy)
+        CD -> Carbon : CarbonPolicy: carbon level?\n(via kubectl proxy)
         Carbon --> CD : level (GREEN / AMBER / RED)
         note right of Carbon
           Controller unreachable: AMBER
@@ -58,7 +61,7 @@ else all checks pass
             Helm -> K8s : apply manifests (revision N+1)
             K8s -> NewPod : start pod with image X.Y.Z (maxSurge 1)
             loop until Ready
-                K8s -> NewPod : readinessProbe GET /health
+                K8s -> NewPod : readiness probe (health check)
                 NewPod --> K8s : 200 OK
             end
             K8s -> K8s : terminate old pod\n(maxUnavailable 0: no downtime)
@@ -69,8 +72,8 @@ else all checks pass
             end note
             Helm --> CD : release N+1 deployed
 
-            CD -> NewPod : smoke test GET /health (via kubectl proxy)
-            NewPod --> CD : {"status": "ok", "version": "X.Y.Z"}
+            CD -> NewPod : smoke test: health check\n(via kubectl proxy)
+            NewPod --> CD : status ok, version X.Y.Z
 
             alt smoke test fails or wrong version
                 CD -> Helm : helm rollback fairtag (revision N)
@@ -79,8 +82,8 @@ else all checks pass
                 CD --> GitHub : deploy FAILED, rolled back
             else smoke test OK
                 CD --> GitHub : deploy SUCCEEDED (vX.Y.Z running)
-                opt level GREEN (heavy job)
-                    CD -> NewPod : AI evaluation tests (tests/ai_eval)
+                opt level GREEN or forced (heavy job)
+                    CD -> NewPod : AI evaluation tests (tests/ai_eval)\n(skipped until it exists)
                     NewPod --> CD : results
                 end
             end

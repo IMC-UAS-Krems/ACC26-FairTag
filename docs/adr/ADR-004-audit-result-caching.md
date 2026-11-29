@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (Checkpoint 1)
 - **Date:** 31.10.2026
-- **Implementation (28.11.2026):** Not yet. PostgreSQL runs in the cluster (ADR-014), but the store code (cache lookup, saving audits) does not exist yet. The interface is defined: `ReportStore.find_complete()` in `interfaces.py`. Planned for Checkpoint 2.
+- **Implementation (28.11.2026):** Not yet. PostgreSQL runs in the cluster (ADR-007), but the store code (cache lookup, saving audits) does not exist yet. The interface is defined: `ReportStore.find_complete()` in `interfaces.py`. Planned.
 
 ## Context
 

@@ -20,6 +20,10 @@ is the short version to agree on first.
   other brands exist.
 - **Audit JSON** = the format of [`docs/data-ai/sample_audit.json`](../data-ai/sample_audit.json)
   (Irena). `status` is `complete` or `report_pending` (`AuditStatus` in `domain.py`).
+  The score is `result.score` (`CatalogueScore.to_dict()`).
+- **Full report:** the API adds a `report` field to the audit JSON
+  (`AuditRecord.report` in `domain.py`; the sample does not show it). It is
+  `null` while the report is pending.
 - **Errors:** `{"detail": "<message>"}` (FastAPI default).
 
 ## Routes
@@ -28,11 +32,13 @@ is the short version to agree on first.
 |---|---|---|---|
 | `GET /brands` | – (catalogue store) | `200` the key's brand and its catalogue | `401` |
 | `POST /audits` | `analyse_brand(brand_id)` | `200` complete · `202` report pending | `401`, `404` no catalogue for the brand, `422` catalogue cannot be scored |
-| `GET /audits` | `list_audits(brand_id)` | `200` the brand's past audits, newest first | `401` |
-| `GET /audits/{id}` | `get_audit(id, brand_id)` | `200` audit JSON without the full report | `401`, `404` |
-| `GET /audits/{id}/report` | `get_report(id, brand_id)` | `200` full report · `202` still pending | `401`, `404` |
+| `GET /audits` | `list_audits(brand_id)` (proposed) | `200` the brand's past audits, newest first | `401` |
+| `GET /audits/{id}` | `get_audit(id, brand_id)` (proposed) | `200` audit JSON without the full report | `401`, `404` |
+| `GET /audits/{id}/report` | `get_report(id, brand_id)` (proposed) | `200` full report · `202` still pending | `401`, `404` |
 
 `brand_id` in the orchestrator column is always the brand of the caller's key.
+"(proposed)": the skeleton has `get_audit(audit_id)` and `get_report(audit_id)`
+without `brand_id`, and no `list_audits` yet.
 
 ### `GET /brands`
 
@@ -48,14 +54,15 @@ if we ever allow several brands per key.
 No request body: the brand comes from the key.
 
 - **`200`**: cache hit (the same catalogue version was already audited, ADR-004)
-  or GREEN grid. Audit JSON with `"status": "complete"` and the full `report`.
-- **`202`**: AMBER/RED grid. Audit JSON with `"status": "report_pending"`,
-  score and pairs, `"report": null`. The frontend then polls
-  `GET /audits/{id}/report`.
+  or GREEN grid. Audit JSON with `"status": "complete"`, the score in
+  `result.score` and the full `report`.
+- **`202`**: AMBER/RED grid. Audit JSON as in `sample_audit.json`
+  (`"status": "report_pending"`, score and pairs in `result`) with
+  `"report": null`. The frontend then polls `GET /audits/{id}/report`.
 
 ### `GET /audits`
 
-Short entries for the frontend's "past audits" list:
+Short entries for the frontend's "past audits" list (`score` = `result.score`):
 
 ```json
 [{"audit_id": "…", "created_at": "2026-11-25T16:00:00Z", "status": "complete", "score": 82.39, "model_tier": "large"}]

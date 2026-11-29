@@ -3,41 +3,47 @@ title Process pending reports (UC2)
 autonumber
 skinparam shadowing false
 
+legend top left
+  Flow from PR #7 (not merged yet).
+  On main the worker stops when the queue is not allowed.
+endlegend
+
 participant "Report Worker\n(every 5 min)" as Worker
 participant "Carbon Controller" as Carbon
 participant "Main Orchestrator" as Main
 participant "Report Generator" as ReportGen
 database "Audit Data Store\n(PostgreSQL)" as Store
 
-Worker -> Carbon : GET /carbon/queue-allowed
+Worker -> Carbon : CarbonPolicy: queue allowed?
 Carbon --> Worker : allowed (yes / no)
-Worker -> Carbon : GET /carbon/tier
+Worker -> Carbon : CarbonPolicy: model tier?
 Carbon --> Worker : tier (large / small)
 note right of Carbon
   Controller unreachable:
   queue not allowed, tier small.
 end note
 
-Worker -> Main : processPendingReports(allowed, tier)
-Main -> Store : listPending()
-Store --> Main : pending reports
+Worker -> Main : process_pending_reports(queue_allowed, tier)
+Main -> Store : list_pending(limit=N)
+Store --> Main : at most N pending reports, oldest first\n(the rest waits for the next run)
 
-Main -> Main : sort oldest first
 opt queue not allowed (AMBER / RED)
     Main -> Main : keep only reports waiting 24 h or more,\nuse tier small
 end
-Main -> Main : take at most N reports\n(the rest waits for the next run)
 
 loop for each report in the batch
-    Main -> Store : loadResults(audit id)
-    Store --> Main : score, pairs, statistics
-    Main -> ReportGen : generate full report(results, tier)
+    Main -> Store : get(audit_id)
+    Store --> Main : saved audit (score, pairs, statistics)
+    Main -> ReportGen : generate(result, tier)
     ReportGen --> Main : full report
-    Main -> Store : saveReport(audit id, report)
+    Main -> Store : save_report(audit_id, report)
     Store --> Main : status complete
 end
 
-Main -> Main : update queue metrics\n(pending count, oldest age)
+Main -> Main : update_queue_metrics(now)
+Main -> Store : pending_stats(now)
+Store --> Main : pending count, oldest age
+Main -> Main : set gauges fairtag_pending_reports,\nfairtag_oldest_pending_report_age_seconds
 Main --> Worker : number of completed reports
 
 note over Main, Store

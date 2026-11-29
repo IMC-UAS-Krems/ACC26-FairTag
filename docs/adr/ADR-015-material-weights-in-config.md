@@ -27,7 +27,7 @@ We use option 3.
 ## Trade-offs
 
 **Advantages**
-- Every change goes through a pull request, CI tests and a new release (ADR-010), so the version on `/health` tells which weights were used.
+- Every change goes through a pull request, CI tests and a new release (ADR-009), so the version on `/health` tells which weights were used.
 - Scores stay reproducible (N1): the same version always uses the same weights.
 - No database access needed in tests.
 

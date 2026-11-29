@@ -15,17 +15,12 @@ participant "Report Generator" as ReportGen
 database "Audit Data Store\n(PostgreSQL)" as Store
 
 Analyst -> API : analyse brand (API key)
-note right of Analyst
-  The FairTag API routes do not exist yet.
-  The analyst's request and the responses
-  get their REST paths once the API is built.
-end note
 API -> API : resolve brand from API key
-API -> Main : analyseBrand(brand)
+API -> Main : analyse_brand(brand_id)
 
-Main -> Store : catalogueVersion(brand)
+Main -> Store : catalogue_version(brand_id)
 Store --> Main : version
-Main -> Store : findComplete(brand, version)
+Main -> Store : find_complete(brand_id, catalogue_version)
 Store --> Main : completed audit or none
 
 alt completed audit exists (cache hit)
@@ -33,14 +28,14 @@ alt completed audit exists (cache hit)
     API --> Analyst : score and full report
 
 else no completed audit
-    Main -> Carbon : GET /carbon/tier
-    Carbon --> Main : tier (large / small), level
+    Main -> Carbon : CarbonPolicy: model tier?
+    Carbon --> Main : tier (large / small)
     note right of Carbon
       Controller unreachable:
       treated as AMBER (small, report queued).
     end note
 
-    Main -> Store : loadProducts(brand)
+    Main -> Store : load_products(brand_id)
     Store --> Main : products
 
     Main -> Matcher : match(products, tier)
@@ -53,21 +48,21 @@ else no completed audit
         LLMSmall --> Matcher : chosen pairs
     end
     Matcher -> Matcher : validate answers\n(rule-based fallback)
-    Matcher --> Main : pairs, model used
+    Matcher --> Main : MatchResult (pairs, model used)
 
-    Main -> Calculator : scoreCatalogue(brand, pairs)
+    Main -> Calculator : score_catalogue(brand_id, pairs)
     Calculator -> Calculator : material scores, gaps,\nequity score
     Calculator --> Main : catalogue score
 
-    alt grid GREEN
-        Main -> ReportGen : generate full report(score)
+    alt tier large (GREEN)
+        Main -> ReportGen : generate(result, tier)
         ReportGen --> Main : full report
-        Main -> Store : saveAudit(score, pairs, complete, report)
+        Main -> Store : save_audit(..., status complete, report)
         Store --> Main : audit id
         Main --> API : audit (complete)
         API --> Analyst : score and full report
-    else grid AMBER / RED
-        Main -> Store : saveAudit(score, pairs, report pending)
+    else tier small (AMBER / RED)
+        Main -> Store : save_audit(..., status report_pending)
         Store --> Main : audit id
         Main --> API : audit (report pending)
         API --> Analyst : score and audit id (report pending)

@@ -119,13 +119,13 @@ From [`carbon/carbon-design.md`](carbon/carbon-design.md). Signal: carbon intens
 | `GET /health` | Liveness/readiness; also returns the deployed version |
 | `GET /metrics` | Prometheus metrics |
 
-`TODO: the /audits routes are planned; align with the OpenAPI spec once the team freezes it.`
+`TODO: the /audits routes are planned; draft in [api-spec.md](api/api-spec.md), to be frozen by the team.`
 
 ### Operations (DevOps)
 - **Containerised** with Docker (one image per service in `services/`) and deployed to **Kubernetes (minikube)** with the Helm chart [`charts/fairtag`](../charts/fairtag).
 - **CI/CD with GitHub Actions on a self-hosted runner** (our own machine, as in the course example `9-cicd`, ADR-009). If the runner is off, the repository variable `RUNNER=ubuntu-latest` moves CI, PR title and release to GitHub's machines; CD always runs locally.
   - **CI** ([`ci.yaml`](../.github/workflows/ci.yaml)) runs on every pull request. It checks lint, all tests with a **≥ 90 % coverage gate**, the Helm chart, the alert rules and the Docker builds. [`scripts/ci_local.sh`](../scripts/ci_local.sh) runs the same checks without GitHub.
-  - **PR title** ([`pr-title.yaml`](../.github/workflows/pr-title.yaml)) checks that the pull request title follows Conventional Commits, and re-runs when the title is edited. Commits inside a PR can have any name. Branch protection on `main` requires both "CI passed" and "PR title".
+  - **PR title** ([`pr-title.yaml`](../.github/workflows/pr-title.yaml)) checks that the pull request title follows Conventional Commits, and re-runs when the title is edited. Commits inside a PR can have any name. Branch protection on `main` requires 1 approval from a teammate and both checks, "CI passed" and "PR title".
   - **Release** ([`release.yaml`](../.github/workflows/release.yaml)) runs on merge to `main` (squash merge only). The version comes from the PR title that became the commit on `main` (`fix` → patch, `feat` → minor, breaking → major), and the workflow creates a tag and a GitHub Release.
   - **CD** ([`cd.yaml`](../.github/workflows/cd.yaml)) runs on the self-hosted runner on the minikube laptop. It builds the images with the version tag, runs `helm upgrade --atomic`, then a smoke test with automatic rollback. It reaches the services through `kubectl proxy` ([`scripts/with_proxy.sh`](../scripts/with_proxy.sh)), so it works on macOS too.
   - **Carbon-aware CD:** on a RED grid the deploy is deferred and retried hourly. Heavy jobs (AI evaluation) only run on GREEN. CodeCarbon measures the CO₂ of every CI test run.
@@ -235,12 +235,12 @@ scripts/ci_local.sh                                   # all CI checks locally (l
 scripts/ci_local.sh "feat(api): add audit endpoint"   # ... plus the PR title check
 ```
 Or just the Python part: `pip install --only-binary=cryptography -r requirements-dev.txt`, then `ruff check . && ruff format --check . && pytest --cov`.
-**PR titles** follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat: ...`, `fix: ...`, `docs: ...`), because the release version is computed from them; you can fix a title on GitHub and the check re-runs. Commits inside a PR can be named freely. Merge with **"Squash and merge"**, so the title becomes the commit on `main`.
+**PR titles** follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat: ...`, `fix: ...`, `docs: ...`), because the release version is computed from them; you can fix a title on GitHub and the check re-runs. Commits inside a PR can be named freely. Every PR needs **1 approval from a teammate** and the checks "CI passed" and "PR title". Merge with **"Squash and merge"** (the only option), so the title becomes the commit on `main`.
 
 ---
 
 ## Architecture decisions
-One file per decision in [`adr/`](adr/), all in the same format: context, options, decision, trade-offs (including sustainability) and consequences. Each ADR also has an **Implementation** line saying what is built and what is still missing.
+One file per decision in [`adr/`](adr/), all in the same format: context, options, decision, trade-offs (including sustainability) and consequences. ADR-003, ADR-004, ADR-007 to ADR-009, ADR-012, ADR-013, ADR-015 and ADR-016 also have an **Implementation** line saying what is built and what is still missing.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -250,14 +250,11 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 | [ADR-004](adr/ADR-004-audit-result-caching.md) | Cache audit results in the database | Accepted (Checkpoint 1) |
 | [ADR-005](adr/ADR-005-llm-matching-deterministic-scoring.md) | LLM for matching, fixed formula for scoring | Accepted (Checkpoint 1) |
 | [ADR-006](adr/ADR-006-preloaded-synthetic-catalogues.md) | Preloaded synthetic catalogues | Accepted (Checkpoint 1) |
-| [ADR-007](adr/ADR-007-containers-kubernetes-helm.md) | Containers on Kubernetes (minikube), deployed with Helm | Accepted |
+| [ADR-007](adr/ADR-007-containers-kubernetes-helm.md) | Containers on Kubernetes (minikube), deployed with Helm, state on persistent volumes | Accepted |
 | [ADR-008](adr/ADR-008-scaling-hook-least-privilege.md) | Separate scaling hook with least-privilege RBAC | Accepted |
-| [ADR-009](adr/ADR-009-cicd-github-actions.md) | CI/CD with GitHub Actions on a self-hosted runner | Accepted |
-| [ADR-010](adr/ADR-010-semantic-versioning-conventional-commits.md) | Version numbers from Conventional Commits | Accepted |
-| [ADR-011](adr/ADR-011-coverage-gate-branch-protection.md) | 90 % test coverage required to merge into main | Accepted |
+| [ADR-009](adr/ADR-009-cicd-github-actions.md) | CI/CD pipeline: GitHub Actions on a self-hosted runner, versions from PR titles, merge gate | Accepted |
 | [ADR-012](adr/ADR-012-carbon-aware-deployment-gate.md) | Carbon-aware gate in the deployment pipeline | Accepted |
 | [ADR-013](adr/ADR-013-monitoring-prometheus-grafana.md) | Monitoring with Prometheus and Grafana, provisioned from the repository | Accepted |
-| [ADR-014](adr/ADR-014-persistent-volumes.md) | Persistent volumes for the database and the model cache | Accepted |
 | [ADR-015](adr/ADR-015-material-weights-in-config.md) | Material weights as configuration, not a database table | Accepted |
 | [ADR-016](adr/ADR-016-zone-switch-infrastructure.md) | Infrastructure for moving the large model between zones | Accepted |
 | [ADR-017](adr/ADR-017-carbon-signal-source.md) | Electricity Maps as carbon signal with a simulated signal as fallback | Proposed |
@@ -266,10 +263,12 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 | [ADR-020](adr/ADR-020-frontend-streamlit.md) | Frontend with Streamlit | Proposed |
 | [ADR-021](adr/ADR-021-report-generation.md) | Report generation with Plotly | Proposed |
 
+ADR-010, ADR-011 were merged into ADR-009 and ADR-014 into ADR-007 (numbers are not reused).
+
 `TODO: API-key authentication (Lucía), database/storage design (Irena). ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
 
 ## Diagrams
-PlantUML sources (`.puml`) are the reference. The PNGs of the first four are from Checkpoint 1 and still need to be re-rendered after the 23.11.2026 update (`TODO`).
+PlantUML sources (`.puml`) are the reference. The PNGs of the first four are from Checkpoint 1 and still need to be re-rendered from the current sources (`TODO`).
 
 | Diagram | Source | Image |
 |---|---|---|
@@ -281,9 +280,6 @@ PlantUML sources (`.puml`) are the reference. The PNGs of the first four are fro
 | Sequence: deploy new version | [sequence_deploy_new_version.puml](diagrams/sequence/sequence_deploy_new_version.puml) | `TODO` |
 | Sequence: monitoring alert | [sequence_monitoring_alert.puml](diagrams/sequence/sequence_monitoring_alert.puml) | `TODO` |
 
-## Status
-- [x] Checkpoint 1 – Architecture (31 Oct 2026)
-- [ ] Checkpoint 2 – Implementation, Kubernetes deployment, CI/CD, monitoring, carbon-aware scaling
 
 ## Repository structure
 ```

@@ -12,7 +12,7 @@ participant "HorizontalPodAutoscaler\nfairtag-api" as HPA
 participant "Kubernetes\n(API server, kubelet)" as K8s
 
 loop every scrape interval (5 s)
-    Prom -> Api : GET /metrics
+    Prom -> Api : scrape metrics
     Api --> Prom : fairtag_http_request_duration_seconds,\nfairtag_http_requests_total, ...
 end
 
@@ -41,7 +41,7 @@ par automatic: autoscaling (reacts to CPU, not to the alert)
     MS --> HPA : above 70 %
     HPA -> K8s : scale fairtag-api up to 3 replicas (N2)
     K8s -> Api : start extra pods
-    Api --> K8s : Ready (GET /health 200)
+    Api --> K8s : Ready (health check OK)
 else manual: investigation
     Operator -> Grafana : inspect latency, CPU, carbon level, model tier
     Grafana --> Operator : panels
@@ -50,7 +50,7 @@ else manual: investigation
 end
 
 loop every scrape interval
-    Prom -> Api : GET /metrics
+    Prom -> Api : scrape metrics
     Api --> Prom : metrics
 end
 Prom -> Prom : p95 below 2 s -> alert RESOLVED
