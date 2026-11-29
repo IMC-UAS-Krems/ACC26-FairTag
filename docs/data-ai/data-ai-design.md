@@ -2,20 +2,21 @@
 
 Owner: Irena. This file explains the data and AI part of FairTag: the data, the matching agent, the scoring and how the results are stored. The decisions behind it are in the ADRs listed at the end.
 
-## Status (25.11.2026)
+## Status (29.11.2026)
 
 | Part | Status | Where |
 |---|---|---|
 | Domain model (products, pairs, audits) | Done | `services/api/src/fairtag/domain.py` |
-| Interfaces for the orchestrator | Done (please review) | `services/api/src/fairtag/interfaces.py` |
+| Interfaces for the orchestrator | Done (used by PR #7) | `services/api/src/fairtag/interfaces.py` |
 | Scoring engine with determinism tests (N1) | Done | `services/api/src/fairtag/scoring.py`, `tests/test_scoring.py` |
 | Sample score/pair JSON for report and frontend | Done | [`sample_audit.json`](sample_audit.json) |
-| Synthetic catalogues + ground truth | Next | from the real H&M (Lucía), Bershka (Jessica) and Uniqlo (Irena) catalogues |
-| Catalogue ingestion into PostgreSQL | Next | any input format → `Product` |
+| Real product data, collected by hand (ADR-023) | Done for Uniqlo: 44 products, 20 labelled pairs | `data/raw/uniqlo/` |
+| Synthetic catalogues + ground truth | Next | generated from the collected data |
+| Catalogue ingestion (any format, F1) | Done | `services/api/src/fairtag/ingestion.py`, `tests/test_ingestion.py` |
 | Matching agent "FairTag Matchmaker" (Ollama, large/small, fallbacks) | Done | `services/api/src/fairtag/matching.py`, `tests/test_matching.py` |
-| Report store and cache (PostgreSQL) | Next | implements `ReportStore` |
-| AI evaluation (F1, SLO S5) | Next | `tests/ai_eval/` |
-| AI metrics and Grafana panels | Next | `charts/fairtag/dashboards/ai.json` |
+| One database: catalogue store, report store and cache (ADR-004, ADR-024) | Done | `services/api/src/fairtag/storage.py`, `tests/test_storage.py` |
+| AI evaluation (F1, SLO S5) | Done; runs in CD on a GREEN grid | `services/api/src/fairtag/evaluation.py`, `tests/ai_eval/` |
+| AI metrics and Grafana dashboard | Done | `charts/fairtag/dashboards/ai.json` |
 
 ## 1. How an audit flows through this part
 
@@ -90,13 +91,14 @@ The orchestrator gets these objects through its constructor (`orchestrator.py`).
 
 ## 6. Data
 
-- **Real catalogues:** H&M Austria (Lucía), Bershka (Jessica) and Uniqlo (Irena), collected by hand because the shops block scraping scripts. They can have any columns; ingestion maps them to `Product`.
+- **Real product data** (ADR-023): Uniqlo (Irena), H&M (Lucía) and Bershka (Jessica), collected by hand from the shops' public pages because scraping scripts were blocked. Each brand folder `data/raw/<brand>/` keeps the shop's own columns plus a `format.yaml` that says how to read them: which column is the price, how genders are written, which part of the composition counts (body/shell/face, not the lining), and which keywords decide the product type.
 - **Synthetic catalogues** are generated from these real examples, with planned cases (fair brand, pink tax, same price with cheaper material) and a **ground-truth file** with the correct pairs for the F1 check.
-- Source files live in `data/`; a seed step loads them into PostgreSQL before the demo (ADR-006). PostgreSQL 16 with a persistent volume is the store for catalogues, audits and reports.
+- **Ingestion** (`python -m fairtag.ingestion data/raw/uniqlo`) validates every row (gender, price, known materials, shares adding up to 100 %) and replaces the brand's catalogue in one transaction. One bad row stops the import, so bad data never reaches the scoring.
+- **One database** (ADR-024): tables `products` and `audits` in the `fairtag` PostgreSQL database. The catalogue version (SHA-256 of a brand's products) is the cache key: `find_complete()` returns a stored audit for an unchanged catalogue, so no LLM runs again (ADR-004). Lookups are counted in `fairtag_cache_lookups_total{result}`.
 
 ## 7. AI metrics
 
-Emitted by the matching agent on the API's `/metrics` (so Prometheus scrapes them automatically):
+Emitted on the API's `/metrics`, so Prometheus scrapes them automatically. The dashboard `charts/fairtag/dashboards/ai.json` ("FairTag - AI matching and scoring") shows all of them.
 
 | Metric | Type | Labels |
 |---|---|---|
@@ -104,12 +106,19 @@ Emitted by the matching agent on the API's `/metrics` (so Prometheus scrapes the
 | `fairtag_matched_pairs` | histogram | `tier` |
 | `fairtag_match_confidence` | histogram | `tier` |
 | `fairtag_matching_fallbacks_total` | counter | `kind` (`large_to_small`, `rule_based`) |
+| `fairtag_cache_lookups_total` | counter | `result` (`hit`, `miss`): from the report store |
+| `fairtag_equity_score` | histogram | `tier`: catalogue score of each stored audit |
 
-Proposed for the orchestrator, to agree with Lucía: `fairtag_audits_total` (counter, labels `tier`, `cache_hit`) and `fairtag_equity_score` (histogram of catalogue scores).
+## 8. AI evaluation (SLO S5)
+
+`tests/ai_eval/test_matching_quality.py` runs the deployed large and small model on the 20 hand-labelled Uniqlo pairs and checks F1 ≥ 0.95 (large) and ≥ 0.90 (small). CD runs it only on a GREEN grid, because it makes many LLM calls (ADR-012). The arithmetic (`fairtag.evaluation`) is tested in normal CI.
+
+**Finding (29.11.2026):** on Uniqlo, even the rule-based fallback alone finds all 20 pairs (F1 = 1.0), because Uniqlo names women's and men's versions almost identically. Uniqlo is therefore an easy case; the value of the LLM has to be shown on catalogues where names differ (H&M, Bershka, synthetic catalogues).
 
 ## Decisions
 
 - [ADR-005](../adr/ADR-005-llm-matching-deterministic-scoring.md) LLM for matching, fixed formula for scoring
-- [ADR-006](../adr/ADR-006-preloaded-synthetic-catalogues.md) Preloaded synthetic catalogues
+- [ADR-023](../adr/ADR-023-collected-product-data.md) Hand-collected product data (replaces ADR-006)
+- [ADR-024](../adr/ADR-024-one-database.md) One PostgreSQL database
 - [ADR-015](../adr/ADR-015-material-weights-in-config.md) Material weights as configuration
 - [ADR-004](../adr/ADR-004-audit-result-caching.md) Cache audit results in the database

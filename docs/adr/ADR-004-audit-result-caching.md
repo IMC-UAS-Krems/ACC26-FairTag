@@ -1,6 +1,6 @@
 # ADR-004: Cache audit results in the database
 
-- **Status:** Accepted (Checkpoint 1)
+- **Status:** Accepted (Checkpoint 1); implemented 29.11.2026 in `storage.py` (ADR-024)
 - **Date:** 31.10.2026
 
 ## Context
@@ -34,5 +34,5 @@ A cache hit uses only a database read instead of an LLM run. We measure gCO₂e 
 
 ## Consequences
 
-- The cache layer is part of the data design (Irena).
-- The Grafana dashboard should show the cache-hit ratio.
+- The cache layer is part of the data design (Irena): `ReportStore.find_complete(brand, catalogue_version)` in `services/api/src/fairtag/storage.py`. The catalogue version is a SHA-256 hash of the brand's products.
+- Every lookup increments `fairtag_cache_lookups_total{result="hit"|"miss"}`, so the dashboard can show the cache-hit ratio.
