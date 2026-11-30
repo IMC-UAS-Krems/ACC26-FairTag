@@ -1,0 +1,241 @@
+"""The frontend's only way to the backend: the FairTag API and the Carbon Controller (owner: Jessica, ADR-020).
+
+Routes (docs/api/api-spec.md, Lucía):
+
+    GET  /brands               the brand of the API key and its catalogue
+    POST /audits               start an audit: 200 complete, 202 report pending
+    GET  /audits               past audits of the brand, newest first (from the cache)
+    GET  /audits/{id}/report   200 full report, 202 still pending
+    GET  /carbon/status        Carbon Controller: level, intensity, zone (no key needed)
+
+Design notes:
+- Two classes with the same methods: FairTagClient (HTTP) and DemoClient (local
+  file, no API needed). The page only calls these methods, so a change in the
+  API routes is a change in this file only.
+- The API key is typed in by the user and kept in memory only. It is sent as the
+  X-API-Key header; the API takes the brand from the key, never from the request.
+- Every call has a timeout. Carbon Controller not reachable -> AMBER (the agreed
+  fail-open rule, docs/carbon/carbon-design.md).
+- Answers are checked before use: a missing field raises ApiError, it is never guessed.
+"""
+
+import json
+import os
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+
+TIMEOUT_S = 10.0  # an audit may call the small LLM; longer than this means something is wrong
+DEFAULT_API_URL = "http://localhost:8000"  # docker-compose ports; Helm sets the env variables
+DEFAULT_CARBON_URL = "http://localhost:8001"
+LEVELS = ("GREEN", "AMBER", "RED")
+FAIL_OPEN_LEVEL = "AMBER"  # Carbon Controller down -> AMBER (carbon-design.md)
+UNREACHABLE = "unreachable"  # `source` of the status when the Carbon Controller did not answer
+COMPLETE, PENDING = "complete", "report_pending"  # AuditStatus values in fairtag.domain
+NOT_BUILT_YET = ("/brands", "/audits")  # spec routes without a 404 answer: 404 means the API lacks them
+
+DEMO_AUDIT_FILE = Path(__file__).with_name("demo_audit.json")  # built by scripts/build_demo_report.py
+DEMO_INTENSITY = {"GREEN": 120.0, "AMBER": 210.0, "RED": 350.0}  # gCO2/kWh, inside each level's range
+DEMO_ZONE = "demo"
+DEMO_BRAND_NAME, DEMO_PRODUCT_COUNT = "Demo Basics", 10  # the sample audit's brand: 5 pairs = 10 products
+
+
+class FrontendError(Exception):
+    """The backend could not give the page what it asked for."""
+
+
+class AuthError(FrontendError):
+    """The API key is missing or unknown (401)."""
+
+
+class NotAvailable(FrontendError):
+    """The API does not have this route yet (it is in the spec, but not built)."""
+
+
+class ApiError(FrontendError):
+    """The API is not reachable, answered with an error, or sent an answer without the agreed fields."""
+
+
+# ------------------------------------------------------------------ data
+@dataclass(frozen=True)
+class CarbonStatus:
+    level: str
+    intensity: float | None  # gCO2/kWh; None before the first reading or when not reachable
+    zone: str | None
+    source: str
+
+
+@dataclass(frozen=True)
+class Brand:
+    brand_id: str
+    name: str
+    product_count: int
+
+
+@dataclass(frozen=True)
+class PastAudit:
+    audit_id: str
+    created_at: str
+    status: str
+    score: float
+    model_tier: str
+
+
+@dataclass(frozen=True)
+class Audit:
+    audit_id: str
+    status: str  # COMPLETE or PENDING
+    result: dict  # CatalogueScore.to_dict(): score, categories, pairs
+    report: dict | None = None  # the report generator's JSON, once it is ready
+    waiting_s: int | None = None  # how long a pending report has waited
+
+
+def _require(data: object, names: Sequence[str], what: str) -> None:
+    missing = [n for n in names if n not in data] if isinstance(data, dict) else list(names)
+    if missing:
+        raise ApiError(f"the answer for {what} is missing the fields {missing!r}")
+
+
+def _list_of(data: object, what: str) -> list:
+    if not isinstance(data, list):
+        raise ApiError(f"the answer for {what} is not a list: {data!r}")
+    return data
+
+
+def parse_audit(data: object) -> Audit:
+    """Audit JSON as in docs/data-ai/sample_audit.json, plus the optional `report` field."""
+    _require(data, ("audit_id", "status", "result"), "the audit")
+    _require(data["result"], ("score", "categories", "pairs"), "the audit result")
+    return Audit(data["audit_id"], data["status"], data["result"], data.get("report"))
+
+
+# ------------------------------------------------------------------ real API
+class FairTagClient:
+    """Talks to the FairTag API (with the key) and the Carbon Controller (without)."""
+
+    demo = False
+
+    def __init__(self, api_url: str, carbon_url: str, api_key: str, client: httpx.Client | None = None):
+        self.api_url = api_url.rstrip("/")
+        self.carbon_url = carbon_url.rstrip("/")
+        self.http = client or httpx.Client(timeout=TIMEOUT_S)
+        self._headers = {"X-API-Key": api_key}
+
+    def brands(self) -> list[Brand]:
+        rows = _list_of(self._call("GET", "/brands")[1], "brands")
+        for row in rows:
+            _require(row, ("brand_id", "name", "product_count"), "a brand")
+        return [Brand(r["brand_id"], r["name"], r["product_count"]) for r in rows]
+
+    def start_audit(self) -> Audit:
+        return parse_audit(self._call("POST", "/audits")[1])
+
+    def check_report(self, audit: Audit) -> Audit:
+        """The same audit with the full report, or with how long the report has waited."""
+        status, body = self._call("GET", f"/audits/{audit.audit_id}/report")
+        if status == 200:
+            _require(body, ("report",), "the report")
+            return replace(audit, status=COMPLETE, report=body["report"], waiting_s=None)
+        return replace(audit, status=PENDING, waiting_s=body.get("waiting_s"))
+
+    def past_audits(self) -> list[PastAudit]:
+        rows = _list_of(self._call("GET", "/audits")[1], "past audits")
+        fields = ("audit_id", "created_at", "status", "score", "model_tier")
+        for row in rows:
+            _require(row, fields, "a past audit")
+        return [PastAudit(*(r[f] for f in fields)) for r in rows]
+
+    def carbon_status(self) -> CarbonStatus:
+        try:
+            resp = self.http.get(f"{self.carbon_url}/carbon/status")
+            resp.raise_for_status()
+            body = resp.json()
+            if body["level"] not in LEVELS:
+                raise ValueError(f"unknown level {body['level']!r}")
+            return CarbonStatus(body["level"], body.get("intensity"), body.get("zone"), body.get("source", ""))
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return CarbonStatus(FAIL_OPEN_LEVEL, None, None, UNREACHABLE)
+
+    def _call(self, method: str, path: str) -> tuple[int, object]:
+        """(status code, JSON body) of one API call; errors become the exceptions above."""
+        try:
+            resp = self.http.request(method, f"{self.api_url}{path}", headers=self._headers)
+            body = resp.json()
+        except httpx.HTTPError as exc:
+            raise ApiError(f"API not reachable at {self.api_url}: {exc}") from exc
+        except json.JSONDecodeError as exc:
+            raise ApiError(f"{method} {path} did not answer with JSON (status {resp.status_code})") from exc
+        if resp.status_code == 401:
+            raise AuthError("missing or unknown API key")
+        if resp.status_code == 404 and method == "GET" and path in NOT_BUILT_YET:
+            raise NotAvailable(f"{method} {path}")
+        if resp.status_code >= 400:
+            detail = body.get("detail", body) if isinstance(body, dict) else body
+            raise ApiError(f"{method} {path} failed ({resp.status_code}): {detail}")
+        return resp.status_code, body
+
+
+# ------------------------------------------------------------------ demo mode
+class DemoClient:
+    """Same methods as FairTagClient, from the sample audit and its prebuilt report. The grid level is set by hand."""
+
+    demo = True
+
+    def __init__(self, audit_file: Path = DEMO_AUDIT_FILE):
+        self.sample = json.loads(audit_file.read_text())
+        self.level = FAIL_OPEN_LEVEL
+        self._audits: list[Audit] = []  # newest first
+        self._created: dict[str, str] = {}
+
+    def set_level(self, level: str) -> None:
+        if level not in LEVELS:
+            raise ValueError(f"level must be one of {LEVELS}, got {level!r}")
+        self.level = level
+
+    def brands(self) -> list[Brand]:
+        return [Brand(self.sample["brand_id"], DEMO_BRAND_NAME, DEMO_PRODUCT_COUNT)]
+
+    def start_audit(self) -> Audit:
+        audit = replace(parse_audit(self.sample), audit_id=f"demo-{len(self._audits) + 1}")
+        audit = self._with_report_if_green(audit)
+        self._audits.insert(0, audit)
+        self._created[audit.audit_id] = datetime.now(UTC).isoformat(timespec="seconds")
+        return audit
+
+    def check_report(self, audit: Audit) -> Audit:
+        audit = self._with_report_if_green(audit)
+        self._audits = [audit if a.audit_id == audit.audit_id else a for a in self._audits]
+        return audit
+
+    def past_audits(self) -> list[PastAudit]:
+        return [
+            PastAudit(a.audit_id, self._created[a.audit_id], a.status, a.result["score"], self.sample["model_tier"])
+            for a in self._audits
+        ]
+
+    def carbon_status(self) -> CarbonStatus:
+        return CarbonStatus(self.level, DEMO_INTENSITY[self.level], DEMO_ZONE, "demo")
+
+    def _with_report_if_green(self, audit: Audit) -> Audit:
+        """Green grid: the report is generated right away, like the report CronJob would do."""
+        if self.level == "GREEN":
+            return replace(audit, status=COMPLETE, report=self.sample["report"])
+        return replace(audit, status=PENDING, report=None)
+
+
+# ------------------------------------------------------------------ composition root
+def build_client(
+    api_key: str, argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
+) -> FairTagClient | DemoClient:
+    """DemoClient with `--demo` or FRONTEND_DEMO=1, else FairTagClient with the URLs from the environment."""
+    argv = sys.argv[1:] if argv is None else argv
+    env = os.environ if env is None else env
+    if "--demo" in argv or env.get("FRONTEND_DEMO") == "1":
+        return DemoClient()
+    return FairTagClient(
+        env.get("FAIRTAG_API_URL", DEFAULT_API_URL), env.get("CARBON_URL", DEFAULT_CARBON_URL), api_key
+    )
