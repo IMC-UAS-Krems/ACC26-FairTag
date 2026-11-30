@@ -130,6 +130,14 @@ def test_levels_from_carbon_design(intensity, level):
     assert classify(intensity, green_below=150, red_above=300) == level
 
 
+@pytest.mark.parametrize(("intensity", "level"), [(149, "GREEN"), (150, "AMBER"), (300, "AMBER"), (301, "RED")])
+def test_boundary_readings_give_the_right_level_after_two_checks(intensity, level):
+    clock = FakeClock()
+    controller, _, _ = make_controller(em=FakeElectricityMaps({"AT": intensity}), clock=clock)
+    run_checks(controller, clock, 2)
+    assert controller.status()["level"] == level
+
+
 def test_thresholds_come_from_env_vars():
     settings = Settings.from_env({"CARBON_GREEN_BELOW": "100", "CARBON_RED_ABOVE": "200"})
     assert (settings.green_below, settings.red_above) == (100.0, 200.0)
@@ -285,6 +293,14 @@ def test_simulate_without_zone_uses_at():
     assert (body["zone"], body["intensity"], body["source"]) == ("AT", 250, "simulated")
 
 
+def test_simulate_without_zone_uses_the_zone_llm_large_is_in():
+    controller, em, _, clock = zone_controller()
+    em.values.update({"AT": 300, "NO": 100, "PL": 600})
+    run_checks(controller, clock, 2)  # llm-large moves to NO
+    body = controller.simulate(400)
+    assert (body["zone"], body["intensity"], body["level"]) == ("NO", 400, "RED")
+
+
 def test_simulated_value_applies_right_away():
     controller, _, scaler = make_controller()
     body = client_for(controller).post("/carbon/simulate", json={"intensity": 400}).json()
@@ -430,8 +446,8 @@ def test_move_request_format_and_counter():
     em.values.update({"AT": 300, "NO": 100, "PL": 600})
     run_checks(controller, clock, 2)
 
-    path, body, token = scaler.calls[-1]
-    assert path == "/move"
+    # The move is followed by /scale, because NO's GREEN level is used right away.
+    path, body, token = next(call for call in scaler.calls if call[0] == "/move")
     assert (body["deployment"], body["zone"]) == ("llm-large", "NO")
     assert token == "tok"
     assert "carbon_zone_switches_total 1.0" in client_for(controller).get("/metrics").text
@@ -456,6 +472,61 @@ def test_level_follows_the_zone_llm_large_runs_in():
     em.values.update({"AT": 300, "NO": 85, "PL": 600})
     run_checks(controller, clock, 3)  # move to NO, then read NO
     assert controller.status()["intensity"] == 85
+
+
+def test_level_uses_new_zones_confirmed_level_right_after_the_move():
+    """Found in the live demo: after a move the level kept the old zone's value.
+    NO was GREEN in both readings, so GREEN is confirmed there: used in the same check."""
+    controller, em, _, clock = zone_controller()
+    em.values.update({"AT": 300, "NO": 85, "PL": 600})  # AT is AMBER, NO is GREEN
+    run_checks(controller, clock, 2)  # second check -> move to NO
+    status = controller.status()
+    assert status["zone"] == "NO"
+    assert (status["level"], status["intensity"]) == ("GREEN", 85)
+
+
+def test_level_does_not_jump_after_a_move_on_one_reading_of_the_new_zone():
+    controller, em, _, clock = zone_controller()
+    em.values.update({"AT": 300, "NO": 200, "PL": 600})  # NO is AMBER
+    run_checks(controller, clock, 1)
+    em.values["NO"] = 140  # NO turns GREEN in the move check: only one GREEN reading
+    run_checks(controller, clock, 1)
+    status = controller.status()
+    assert (status["zone"], status["intensity"], status["level"]) == ("NO", 140, "AMBER")
+
+    run_checks(controller, clock, 1)  # second GREEN reading in NO
+    assert controller.status()["level"] == "GREEN"
+
+
+def test_red_on_old_zone_and_move_in_the_same_check_make_one_scale_call():
+    controller, em, scaler, clock = zone_controller()
+    em.values.update({"AT": 400, "NO": 100, "PL": 600})  # AT RED, NO GREEN, both twice
+    run_checks(controller, clock, 2)
+    assert [(path, body.get("zone", body.get("replicas"))) for path, body, _ in scaler.calls] == [
+        ("/move", "NO"),
+        ("/scale", 1),
+    ]
+    assert controller.status()["level"] == "GREEN"
+
+
+def test_move_to_a_zone_with_the_same_level_makes_no_scale_call():
+    controller, em, scaler, clock = zone_controller()
+    em.values.update({"AT": 400, "NO": 400, "PL": 600})
+    run_checks(controller, clock, 2)  # RED in AT, no move (same value)
+    em.values["AT"] = 460  # NO is now 60 better, still RED
+    run_checks(controller, clock, 2)
+    assert [path for path, _, _ in scaler.calls] == ["/scale", "/move"]
+    assert (controller.status()["zone"], controller.level) == ("NO", "RED")
+
+
+def test_refused_move_keeps_level_and_intensity_of_the_old_zone():
+    controller, em, scaler, clock = zone_controller(scaler=FakeScaler(move_status=409))
+    em.values.update({"AT": 300, "NO": 85, "PL": 600})
+    run_checks(controller, clock, 2)
+    status = controller.status()
+    assert scaler.move_calls == ["NO"]
+    assert (status["zone"], status["intensity"], status["level"]) == ("AT", 300, "AMBER")
+    assert scaler.scale_calls == []
 
 
 def test_electricity_maps_down_for_one_zone_uses_its_simulated_value():

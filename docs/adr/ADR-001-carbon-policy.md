@@ -23,7 +23,9 @@ We use option 2.
 | AMBER | 150 to 300 | small | running, but not used (1 replica) | added to the queue |
 | RED | above 300 | small | switched off (0 replicas) | added to the queue |
 
-The level only changes if the new value is measured two times in a row, which takes 10 minutes. If there is no carbon value at all, the system uses AMBER. A report waits at most 24 hours in the queue; this is checked in the orchestrator, not in the Carbon Controller.
+The level only changes if the new value is measured two times in a row, which takes 10 minutes. Every zone counts its own readings, so after llm-large moves to another zone the level is that zone's confirmed level; 
+if the new zone has only one reading at its level, the level stays as it was (ADR-018). If there is no carbon value at all, the system uses AMBER. A report waits at most 24 hours in the queue; 
+this is checked in the orchestrator, not in the Carbon Controller.
 
 The thresholds are based on the Austrian grid in 2025: the average was 169 gCO₂/kWh and the worst daily average was about 348 gCO₂/kWh. All values can be changed in the config.
 
