@@ -1,4 +1,4 @@
-"""Main Orchestrator (owner: Lucía). SKELETON: methods are not implemented yet.
+"""Main Orchestrator (owner: Lucía). SKELETON: only process_pending_reports() is implemented so far.
 
 The central decision point of FairTag (ADR-003). It does not do the work itself:
 it decides the path of an audit and calls the components that own each step.
@@ -26,20 +26,38 @@ Design notes:
     model tier (ADR-005).
 """
 
+import logging
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+
+from fairtag.domain import AuditStatus, ModelTier
+from fairtag.reports import REPORT_FAILURES
+
+log = logging.getLogger("fairtag.orchestrator")
+
 
 class Orchestrator:
     def __init__(self, settings, reports, catalogues, carbon, matcher, scorer, report_generator):
         """Keep the collaborators (no work in the constructor).
 
         settings          fairtag.config.Settings (URLs, timeouts)
-        reports           store for audits/results/reports + cache lookup (Irena)
+        reports           store for audits/results/reports + cache lookup (Irena):
+                          fairtag.interfaces.ReportStore
         catalogues        read access to brand catalogues (Irena)
         carbon            client for the Carbon Controller: GET /carbon/tier (Jessica)
         matcher           matching agent, takes the model tier as a parameter (Irena)
         scorer            deterministic score calculator (Irena); material values
                           come from fairtag.materials.get_material_weights()
-        report_generator  findings + Plotly report (Jessica)
+        report_generator  findings + Plotly report (Jessica): fairtag.reports.ReportGenerator
         """
+        self.settings = settings
+        self.reports = reports
+        self.catalogues = catalogues
+        self.carbon = carbon
+        self.matcher = matcher
+        self.scorer = scorer
+        self.report_generator = report_generator
 
     # ------------------------------------------------------------------ UC1
     def analyse_brand(self, brand_id: str) -> dict:
@@ -65,24 +83,76 @@ class Orchestrator:
         #    Jessica) so Grafana can compare GREEN / RED / cache hit.
 
     # ------------------------------------------------------------------ UC2
-    def process_pending_reports(self) -> int:
+    def process_pending_reports(
+        self,
+        queue_allowed: bool,
+        tier: ModelTier,
+        now: datetime | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> int:
         """Generate the queued full reports (sequence diagram 2).
 
-        Called by the report CronJob (fairtag.worker) only after the Carbon
-        Controller said the queue may run (GET /carbon/queue-allowed).
+        Called by the report CronJob (fairtag.worker) on every run. queue_allowed
+        and tier both come from one GET /carbon/status (GREEN = allowed + large).
+        24 h rule (carbon-design.md, settings.max_report_wait_h):
+          - allowed (GREEN): all PENDING reports, with the controller's tier
+          - not allowed: only reports that waited 24 h or more, with "small"
+        Oldest first. Time budget: no new report is started after
+        settings.report_time_budget_s (20 min); the rest waits for the next run.
+        `now` is the time for the 24 h rule, `clock` measures the budget (both
+        can be replaced in the tests).
+        A failing report is logged, counted in fairtag_report_failures_total and
+        stays report_pending; it is tried at most once per run. save_report()
+        sets a report to complete.
+        The queue metrics are not set here: the API's /metrics calls
+        fairtag.reports.update_queue_metrics(), because this pod lives too short.
         Returns how many reports were completed.
         """
-        # 1. Load the audits whose full report is PENDING, oldest first.
-        # 2. For each one:
-        #    a. load the saved score, pairs and statistics (no new matching,
-        #       no new scoring: they are reused as they are)
-        #    b. generate findings and suggestions (large model; small model if
-        #       the report has waited 24 h, carbon-design.md)
-        #    c. generate graphs and the full report
-        #    d. save the report and set the status to COMPLETED
-        # 3. Update the report-queue metrics (fairtag_pending_reports,
-        #    fairtag_oldest_pending_report_age_seconds) for the alerts.
-        # 4. Return the number of completed reports.
+        now = now or datetime.now(UTC)
+        started = clock()
+        max_wait = timedelta(hours=self.settings.max_report_wait_h)
+
+        # 1. Check the tier once, before the loop: a bad value must not fail every report.
+        try:
+            tier = ModelTier(tier)
+        except ValueError:
+            log.warning("unexpected model tier %r; using small", tier)
+            tier = ModelTier.SMALL
+        if not queue_allowed:
+            tier = ModelTier.SMALL
+
+        completed = 0
+        tried: set[str] = set()  # failed reports stay pending: try each one only once per run
+        while True:
+            # 2. Next PENDING reports, oldest first. Outside GREEN only the overdue
+            #    ones: they are the oldest, so they are always at the front.
+            batch = [a for a in self.reports.list_pending() if a.audit_id not in tried]
+            if not queue_allowed:
+                batch = [a for a in batch if now - a.created_at >= max_wait]
+            if not batch:
+                return completed
+
+            for item in batch:
+                # 3. Time budget: stop starting new reports, the rest waits for the next run.
+                if clock() - started >= self.settings.report_time_budget_s:
+                    log.info("time budget of %.0f s used; the rest waits", self.settings.report_time_budget_s)
+                    return completed
+                tried.add(item.audit_id)
+
+                # 4. Load saved results, generate, save + COMPLETE. One failure never stops the run.
+                try:
+                    audit = self.reports.get(item.audit_id)
+                    if audit is None or audit.status != AuditStatus.REPORT_PENDING:
+                        log.info("report %s is no longer pending; skipped", item.audit_id)
+                        continue
+                    report = self.report_generator.generate(audit.result, tier)
+                    self.reports.save_report(item.audit_id, report)
+                except Exception:
+                    REPORT_FAILURES.inc()
+                    log.exception("report %s failed; it stays pending", item.audit_id)
+                    continue
+                completed += 1
+                log.info("report %s complete (tier %s)", item.audit_id, tier)
 
     # ------------------------------------------------------------------ UC3
     def get_audit(self, audit_id: str) -> dict:
