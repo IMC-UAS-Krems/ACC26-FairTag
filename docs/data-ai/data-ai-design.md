@@ -11,7 +11,7 @@ Owner: Irena. This file explains the data and AI part of FairTag: the data, the 
 | Scoring engine with determinism tests (N1) | Done | `services/api/src/fairtag/scoring.py`, `tests/test_scoring.py` |
 | Sample score/pair JSON for report and frontend | Done | [`sample_audit.json`](sample_audit.json) |
 | Real product data, collected by hand (ADR-023) | Done for Uniqlo: 44 products, 20 labelled pairs | `data/raw/uniqlo/` |
-| Synthetic catalogues + ground truth | Next | generated from the collected data |
+| Synthetic catalogues + ground truth | Done | `synthetic.py`, `data/synthetic/` (ADR-023) |
 | Catalogue ingestion (any format, F1) | Done | `services/api/src/fairtag/ingestion.py`, `tests/test_ingestion.py` |
 | Matching agent "FairTag Matchmaker" (Ollama, large/small, fallbacks) | Done | `services/api/src/fairtag/matching.py`, `tests/test_matching.py` |
 | One database: catalogue store, report store and cache (ADR-004, ADR-024) | Done | `services/api/src/fairtag/storage.py`, `tests/test_storage.py` |
@@ -92,7 +92,7 @@ The orchestrator gets these objects through its constructor (`orchestrator.py`).
 ## 6. Data
 
 - **Real product data** (ADR-023): Uniqlo (Irena), H&M (Lucía) and Bershka (Jessica), collected by hand from the shops' public pages because scraping scripts were blocked. Each brand folder `data/raw/<brand>/` keeps the shop's own columns plus a `format.yaml` that says how to read them: which column is the price, how genders are written, which part of the composition counts (body/shell/face, not the lining), and which keywords decide the product type.
-- **Synthetic catalogues** are generated from these real examples, with planned cases (fair brand, pink tax, same price with cheaper material) and a **ground-truth file** with the correct pairs for the F1 check.
+- **Synthetic catalogues** (`python -m fairtag.synthetic data/synthetic`) are generated from the real labelled pairs, with planted cases (`fair`, `pink_tax`, `cheaper_fabric`, `men_pay_more`), look-alike products, synonyms in the women's names and products without a counterpart. Each brand folder has a **ground-truth file** with the correct pairs for the F1 check and `cases.csv` with the planted case of each pair. Demo brands: `fairline` (score 100), `pinkprice` (81.56), `modehaus` (German format, 86.32). `--pairs 4651` gives the 10,000-product catalogue for the load test (N2).
 - **Ingestion** (`python -m fairtag.ingestion data/raw/uniqlo`) validates every row (gender, price, known materials, shares adding up to 100 %) and replaces the brand's catalogue in one transaction. One bad row stops the import, so bad data never reaches the scoring.
 - **One database** (ADR-024): tables `catalogues`, `products` and `audits` in the `fairtag` PostgreSQL database. The catalogue version (SHA-256 of a brand's products) is computed at import and is the cache key: `find_latest()` returns the stored audit for an unchanged catalogue (complete, or still waiting for its report on a red grid), so no LLM runs again (ADR-004). Several API replicas can start at once: an advisory lock makes them create the tables one after the other. Lookups are counted in `fairtag_cache_lookups_total{result}`.
 

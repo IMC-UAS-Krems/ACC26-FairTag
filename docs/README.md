@@ -33,7 +33,7 @@ It is also designed to be **energy-aware**: when the electricity grid is carbon-
 3. **Gap** `G = (Q_w − Q_m) / Q_m × 100%`
 4. **Equity score** `S = max(0, 100 − |G|)`, where 100 means perfectly fair.
 
-*Example* (from the sample data in [`data-ai/sample_audit.json`](data-ai/sample_audit.json)): a women's relaxed tee at €24.99 (60% cotton / 40% polyester, M=4.8, Q=5.21) vs. the men's version at €19.99 (100% cotton, M=6, Q=3.33) gives G=56.27%, so **S=43.73**. The gap would be 0 at a women's price of €15.99. Details: [Data and AI design](data-ai/data-ai-design.md).
+*Example* (synthetic brand `pinkprice` in [`data/synthetic`](../data/synthetic), generated from the real Uniqlo data): the women's PUFFERTECH Jacket costs €59.90 in 50% polyamide / 50% polyester (M = 0.5 × 4 + 0.5 × 3 = 3.5, Q = 17.11); the men's version costs the same €59.90 in 100% polyamide (M = 4, Q = 14.97). Same price, cheaper fabric: G = +14.29%, so **S = 85.71**, and the gap would be 0 at a women's price of €52.41. A pink-tax pair in the same catalogue, a women's PUFFERTECH Parka at €92.90 vs. €69.90 for the men's (both 100% polyamide), gives G = +32.90% and S = 67.10. The whole `pinkprice` catalogue scores **81.56**; the all-fair brand `fairline` scores 100. Details: [Data and AI design](data-ai/data-ai-design.md).
 
 The material values are **configuration, not database data**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
 
