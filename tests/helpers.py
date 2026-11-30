@@ -46,4 +46,5 @@ def build_db() -> Database:
 
 def build_stores() -> tuple[SqlCatalogueStore, SqlReportStore, FakeClock]:
     db, clock, ids = build_db(), FakeClock(), count(1)
-    return SqlCatalogueStore(db), SqlReportStore(db, clock=clock, new_id=lambda: f"a{next(ids)}"), clock
+    catalogues = SqlCatalogueStore(db, clock=FakeClock())  # own clock: imports do not shift audit times
+    return catalogues, SqlReportStore(db, clock=clock, new_id=lambda: f"a{next(ids)}"), clock

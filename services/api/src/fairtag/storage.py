@@ -2,13 +2,17 @@
 
 All tables live in the one `fairtag` database that the Helm chart runs (DATABASE_URL):
 
+    catalogues one row per brand: version, product count and time of the last import
     products   one row per product of a brand's current catalogue
     audits     one row per audit: score and pairs (result), and the full report once
                it exists; status 'report_pending' until then (ADR-003)
 
 Cache (ADR-004, N5): the catalogue version is a SHA-256 hash of a brand's products, so
-an unchanged catalogue has the same version. Before matching, the orchestrator calls
-ReportStore.find_complete(brand, version); a hit returns the stored audit and no LLM runs.
+an unchanged catalogue has the same version. It is computed once at import and stored in
+`catalogues`, so reading it does not load the catalogue. Before matching, the orchestrator
+calls ReportStore.find_latest(brand, version): the newest complete audit, otherwise the
+newest one whose report is still pending. Either way no LLM runs again; on an AMBER/RED
+grid every audit is pending, so a complete-only lookup would never hit.
 
 Metrics (AI dashboard, ai.json): fairtag_cache_lookups_total{result} for the cache-hit
 ratio, fairtag_equity_score{tier} for the distribution of catalogue scores.
@@ -20,7 +24,9 @@ Design notes:
     database server. JSON is stored as TEXT; timestamps as ISO 8601 UTC text, which
     sorts correctly.
   - Stateless: each call opens a connection, does its work in one transaction and
-    returns, so 1-3 API replicas can share the database (N2).
+    returns, so 1-3 API replicas can share the database (N2). When the replicas start
+    together, create_schema() takes a PostgreSQL advisory lock, so only one of them
+    creates the tables at a time (CREATE ... IF NOT EXISTS is not safe in parallel).
 """
 
 import hashlib
@@ -37,6 +43,11 @@ from fairtag.config import Settings
 from fairtag.domain import AuditRecord, AuditStatus, Gender, MatchResult, ModelTier, Product
 
 SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS catalogues (
+        brand_id       TEXT PRIMARY KEY,
+        version        TEXT NOT NULL,
+        product_count  INTEGER NOT NULL,
+        imported_at    TEXT NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS products (
         brand_id     TEXT NOT NULL,
         product_id   TEXT NOT NULL,
@@ -62,6 +73,8 @@ SCHEMA = (
 )
 AUDIT_COLUMNS = "audit_id, brand_id, catalogue_version, status, created_at, model_tier, result, report, extra"
 NAMED_PARAM = re.compile(r"(?<!:):(\w+)")  # ":brand_id" in the SQL below
+# Any fixed number works; all replicas must use the same one. The lock is released at commit.
+SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(4242)"
 
 CACHE_LOOKUPS = Counter("fairtag_cache_lookups_total", "Audit cache lookups before matching", ["result"])
 EQUITY_SCORE = Histogram(  # recorded once per computed audit (cache hits are not stored again)
@@ -92,7 +105,10 @@ class Database:
         return NAMED_PARAM.sub(r"%(\1)s", query) if self._paramstyle == "pyformat" else query
 
     def create_schema(self) -> None:
+        """Create the tables if missing; safe when several API replicas start at once."""
         with self._connect() as conn:
+            if self._paramstyle == "pyformat":  # PostgreSQL only; SQLite (tests) has one connection
+                conn.execute(SCHEMA_LOCK)
             for statement in SCHEMA:
                 conn.execute(statement)
 
@@ -149,8 +165,9 @@ def _product_row(p: Product) -> dict[str, Any]:
 class SqlCatalogueStore:
     """Implements fairtag.interfaces.CatalogueStore."""
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self._db = db
+        self._clock = clock
 
     def replace_catalogue(self, brand_id: str, products: list[Product]) -> str:
         """Replace the brand's catalogue in one transaction; returns the new catalogue version."""
@@ -159,7 +176,22 @@ class SqlCatalogueStore:
         others = sorted({p.brand_id for p in products} - {brand_id})
         if others:
             raise StorageError(f"products of {others} cannot be stored as {brand_id!r}")
-        statements = [("DELETE FROM products WHERE brand_id = :brand_id", {"brand_id": brand_id})]
+        version = catalogue_version(products)
+        info = {
+            "brand_id": brand_id,
+            "version": version,
+            "product_count": len(products),
+            "imported_at": self._clock().isoformat(),
+        }
+        statements = [
+            ("DELETE FROM products WHERE brand_id = :brand_id", {"brand_id": brand_id}),
+            ("DELETE FROM catalogues WHERE brand_id = :brand_id", {"brand_id": brand_id}),
+            (
+                "INSERT INTO catalogues (brand_id, version, product_count, imported_at) "
+                "VALUES (:brand_id, :version, :product_count, :imported_at)",
+                info,
+            ),
+        ]
         statements += [
             (
                 "INSERT INTO products (brand_id, product_id, name, category, gender, price, materials, description) "
@@ -169,7 +201,7 @@ class SqlCatalogueStore:
             for p in products
         ]
         self._db.run_many(statements)
-        return catalogue_version(products)
+        return version
 
     def load_products(self, brand_id: str) -> list[Product]:
         rows = self._db.fetch(
@@ -185,7 +217,11 @@ class SqlCatalogueStore:
         ]
 
     def catalogue_version(self, brand_id: str) -> str:
-        return catalogue_version(self.load_products(brand_id))
+        """Stored at import, so the cache check does not load the whole catalogue."""
+        rows = self._db.fetch("SELECT version FROM catalogues WHERE brand_id = :brand_id", brand_id=brand_id)
+        if not rows:
+            raise KeyError(f"unknown brand {brand_id!r} (import its catalogue with fairtag.ingestion)")
+        return rows[0][0]
 
 
 # ------------------------------------------------------------------ audits
@@ -202,7 +238,20 @@ class SqlReportStore:
         self._clock = clock
         self._new_id = new_id
 
+    def find_latest(self, brand_id: str, catalogue_version: str) -> AuditRecord | None:
+        """Cache lookup before matching: newest complete audit, else newest pending one, else None."""
+        rows = self._db.fetch(
+            f"SELECT {AUDIT_COLUMNS} FROM audits WHERE brand_id = :brand_id AND catalogue_version = :version "
+            "ORDER BY (status = :complete) DESC, created_at DESC LIMIT 1",
+            brand_id=brand_id,
+            version=catalogue_version,
+            complete=AuditStatus.COMPLETE.value,
+        )
+        CACHE_LOOKUPS.labels("hit" if rows else "miss").inc()
+        return _audit(rows[0]) if rows else None
+
     def find_complete(self, brand_id: str, catalogue_version: str) -> AuditRecord | None:
+        """Newest COMPLETE audit of this catalogue version, or None (pending audits are ignored)."""
         rows = self._db.fetch(
             f"SELECT {AUDIT_COLUMNS} FROM audits WHERE brand_id = :brand_id "
             "AND catalogue_version = :version AND status = :status ORDER BY created_at DESC LIMIT 1",
@@ -210,7 +259,6 @@ class SqlReportStore:
             version=catalogue_version,
             status=AuditStatus.COMPLETE.value,
         )
-        CACHE_LOOKUPS.labels("hit" if rows else "miss").inc()
         return _audit(rows[0]) if rows else None
 
     def save_audit(

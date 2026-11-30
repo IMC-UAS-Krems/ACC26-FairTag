@@ -70,10 +70,10 @@ The orchestrator gets these objects through its constructor (`orchestrator.py`).
 
 | Constructor argument | Type | Methods |
 |---|---|---|
-| `catalogues` | `CatalogueStore` | `load_products(brand_id) -> list[Product]`, `catalogue_version(brand_id) -> str` (cache key) |
+| `catalogues` | `CatalogueStore` | `load_products(brand_id) -> list[Product]`, `catalogue_version(brand_id) -> str` (cache key, stored at import) |
 | `matcher` | `Matcher` | `match(products, tier) -> MatchResult`; falls back to the small model when `llm-large` is off, `MatchResult.model_tier` says which one was used |
 | `scorer` | function | `score_catalogue(brand_id, pairs) -> CatalogueScore`, `.to_dict()` for storage and JSON |
-| `reports` | `ReportStore` | `find_complete(brand_id, version)`, `save_audit(...) -> audit_id`, `get(audit_id)`, `list_pending(limit)`, `save_report(audit_id, report)`, `pending_stats(now) -> (count, oldest_age_s)` |
+| `reports` | `ReportStore` | `find_latest(brand_id, version)` (cache: newest complete, else newest pending), `find_complete(brand_id, version)`, `save_audit(...) -> audit_id`, `get(audit_id)`, `list_pending(limit)`, `save_report(audit_id, report)`, `pending_stats(now) -> (count, oldest_age_s)` |
 
 `pending_stats()` gives the numbers for `fairtag_pending_reports` and `fairtag_oldest_pending_report_age_seconds`, so the report store (database) is the natural place for these two metrics.
 
@@ -94,7 +94,7 @@ The orchestrator gets these objects through its constructor (`orchestrator.py`).
 - **Real product data** (ADR-023): Uniqlo (Irena), H&M (Lucía) and Bershka (Jessica), collected by hand from the shops' public pages because scraping scripts were blocked. Each brand folder `data/raw/<brand>/` keeps the shop's own columns plus a `format.yaml` that says how to read them: which column is the price, how genders are written, which part of the composition counts (body/shell/face, not the lining), and which keywords decide the product type.
 - **Synthetic catalogues** are generated from these real examples, with planned cases (fair brand, pink tax, same price with cheaper material) and a **ground-truth file** with the correct pairs for the F1 check.
 - **Ingestion** (`python -m fairtag.ingestion data/raw/uniqlo`) validates every row (gender, price, known materials, shares adding up to 100 %) and replaces the brand's catalogue in one transaction. One bad row stops the import, so bad data never reaches the scoring.
-- **One database** (ADR-024): tables `products` and `audits` in the `fairtag` PostgreSQL database. The catalogue version (SHA-256 of a brand's products) is the cache key: `find_complete()` returns a stored audit for an unchanged catalogue, so no LLM runs again (ADR-004). Lookups are counted in `fairtag_cache_lookups_total{result}`.
+- **One database** (ADR-024): tables `catalogues`, `products` and `audits` in the `fairtag` PostgreSQL database. The catalogue version (SHA-256 of a brand's products) is computed at import and is the cache key: `find_latest()` returns the stored audit for an unchanged catalogue (complete, or still waiting for its report on a red grid), so no LLM runs again (ADR-004). Several API replicas can start at once: an advisory lock makes them create the tables one after the other. Lookups are counted in `fairtag_cache_lookups_total{result}`.
 
 ## 7. AI metrics
 

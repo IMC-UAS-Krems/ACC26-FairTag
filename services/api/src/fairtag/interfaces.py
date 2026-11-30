@@ -28,6 +28,8 @@ class CatalogueStore(Protocol):
         """Hash of the current catalogue content; changes whenever a product changes.
 
         Used as the cache key, so an unchanged catalogue is never audited twice (N5).
+        Stored at import, so this does not load the products. Raises KeyError for an
+        unknown brand.
         """
 
 
@@ -41,8 +43,19 @@ class Matcher(Protocol):
 
 
 class ReportStore(Protocol):
+    def find_latest(self, brand_id: str, catalogue_version: str) -> AuditRecord | None:
+        """Cache lookup before matching (ADR-004): the newest COMPLETE audit of this exact
+        catalogue version, otherwise the newest REPORT_PENDING one, otherwise None.
+
+        A pending hit still means no new matching: the score is returned and the report
+        stays queued. Counted in fairtag_cache_lookups_total{result="hit"|"miss"}.
+        """
+
     def find_complete(self, brand_id: str, catalogue_version: str) -> AuditRecord | None:
-        """Cache lookup: the latest audit of this exact catalogue version, or None."""
+        """The newest COMPLETE audit of this exact catalogue version, or None.
+
+        Ignores audits whose report is still pending.
+        """
 
     def save_audit(
         self,

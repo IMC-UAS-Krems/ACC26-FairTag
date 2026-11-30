@@ -61,6 +61,22 @@ def test_version_changes_only_when_the_catalogue_changes():
     assert catalogue_version([build_product("W1", price=21.0), products[1]]) != version
 
 
+def test_version_is_read_without_loading_the_products(monkeypatch):
+    catalogues, _, _ = build_stores()
+    version = catalogues.replace_catalogue("b", [build_product("W1")])
+    monkeypatch.setattr(catalogues, "load_products", lambda brand_id: pytest.fail("catalogue loaded"))
+    assert catalogues.catalogue_version("b") == version
+
+
+def test_version_follows_the_latest_import_and_unknown_brands_raise():
+    catalogues, _, _ = build_stores()
+    catalogues.replace_catalogue("b", [build_product("W1")])
+    newer = catalogues.replace_catalogue("b", [build_product("W1", price=25.0)])
+    assert catalogues.catalogue_version("b") == newer
+    with pytest.raises(KeyError, match="nobody"):
+        catalogues.catalogue_version("nobody")
+
+
 # ---------------------------------------------------------------- audits and cache
 def test_cache_returns_the_latest_complete_audit_for_the_same_version():
     _, reports, _ = build_stores()
@@ -70,11 +86,44 @@ def test_cache_returns_the_latest_complete_audit_for_the_same_version():
     assert (hit.audit_id, hit.report) == (newest, {"n": 2})
 
 
-def test_cache_misses_for_a_new_version_or_a_pending_audit():
+def test_find_complete_ignores_pending_audits_and_other_versions():
     _, reports, _ = build_stores()
     reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)
     assert reports.find_complete("b", "v1") is None
     assert reports.find_complete("b", "v2") is None
+
+
+def test_find_latest_prefers_a_complete_audit_over_a_newer_pending_one():
+    _, reports, _ = build_stores()
+    complete = reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.COMPLETE, report={"n": 1})
+    reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)  # newer
+    assert reports.find_latest("b", "v1").audit_id == complete
+
+
+def test_find_latest_returns_the_newest_pending_audit_on_a_red_grid():
+    _, reports, _ = build_stores()
+    reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)
+    newest = reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)
+    hit = reports.find_latest("b", "v1")
+    assert (hit.audit_id, hit.status) == (newest, AuditStatus.REPORT_PENDING)
+
+
+def test_find_latest_counts_hits_and_misses_for_the_dashboard(monkeypatch):
+    counted = []
+    monkeypatch.setattr(storage.CACHE_LOOKUPS, "labels", lambda result: _Counter(counted, result))
+    _, reports, _ = build_stores()
+    reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)
+    assert reports.find_latest("b", "v2") is None
+    reports.find_latest("b", "v1")
+    assert counted == ["miss", "hit"]
+
+
+class _Counter:
+    def __init__(self, counted, result):
+        self.counted, self.result = counted, result
+
+    def inc(self):
+        self.counted.append(self.result)
 
 
 def test_score_of_each_stored_audit_is_recorded_for_the_dashboard(monkeypatch):
@@ -164,6 +213,23 @@ def test_unknown_paramstyle_is_rejected():
         Database(lambda: None, paramstyle="qmark")
 
 
+def test_sqlite_schema_is_created_without_the_postgres_lock():
+    executed = []
+
+    class RecordingConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, query, params=None):
+            executed.append(query)
+
+    Database(RecordingConnection).create_schema()
+    assert executed == list(storage.SCHEMA)
+
+
 def test_failed_transaction_changes_nothing():
     db = build_db()
     catalogues = storage.SqlCatalogueStore(db)
@@ -171,6 +237,7 @@ def test_failed_transaction_changes_nothing():
     with pytest.raises(sqlite3.IntegrityError):  # duplicate primary key
         catalogues.replace_catalogue("b", [build_product("W2"), build_product("W2")])
     assert [p.product_id for p in catalogues.load_products("b")] == ["W1"]
+    assert catalogues.catalogue_version("b") == catalogue_version([build_product("W1")])  # version rolled back too
 
 
 def test_build_stores_connects_with_psycopg_and_creates_the_schema(monkeypatch):
@@ -190,5 +257,5 @@ def test_build_stores_connects_with_psycopg_and_creates_the_schema(monkeypatch):
     monkeypatch.setitem(sys.modules, "psycopg", fake_psycopg)
     catalogues, reports = storage.build_stores(Settings(database_url="postgresql://db/fairtag"))
     assert urls == ["postgresql://db/fairtag"]
-    assert len(executed) == len(storage.SCHEMA)
+    assert executed == [storage.SCHEMA_LOCK, *storage.SCHEMA]  # lock first: replicas may start together
     assert isinstance(catalogues, storage.SqlCatalogueStore) and isinstance(reports, storage.SqlReportStore)

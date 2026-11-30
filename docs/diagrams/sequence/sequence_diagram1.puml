@@ -19,13 +19,13 @@ API -> Main : analyse_brand(brand_id)
 activate Main
 
 Main -> DB : catalogue_version(brand_id)
-DB --> Main : version (SHA-256 of the products)
-Main -> DB : find_complete(brand_id, version)
-DB --> Main : audit or None
+DB --> Main : version (stored at import)
+Main -> DB : find_latest(brand_id, version)
+DB --> Main : newest complete audit, else newest pending, else None
 
 alt cache hit (ADR-004)
     Main --> API : stored audit
-    API --> Analyst : 200 score + report (no LLM call)
+    API --> Analyst : 200 score + report, or score + "pending" (no LLM call)
 else cache miss
     Main -> Carbon : GET /carbon/tier
     Carbon --> Main : tier (large / small) + level

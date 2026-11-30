@@ -79,6 +79,7 @@ interface Matcher {
   match(products, tier : ModelTier) : MatchResult
 }
 interface ReportStore {
+  find_latest(brand_id, version) : AuditRecord [0..1]
   find_complete(brand_id, version) : AuditRecord [0..1]
   save_audit(...) : str
   get(audit_id) : AuditRecord [0..1]

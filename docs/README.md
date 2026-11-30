@@ -37,7 +37,7 @@ It is also designed to be **energy-aware**: when the electricity grid is carbon-
 
 The material values are **configuration, not database data**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
 
-The LLM is used **only for matching**. Scoring is plain code, which keeps results explainable and repeatable (ADR: *LLM Matching with Deterministic Scoring*).
+The LLM **never calculates a number**: it finds the women's/men's pairs and, in the full report, writes short comments on the charts. Scoring is plain code, which keeps results explainable and repeatable (ADR-005, ADR-021).
 
 ---
 

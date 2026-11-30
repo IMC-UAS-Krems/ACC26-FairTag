@@ -34,5 +34,5 @@ A cache hit uses only a database read instead of an LLM run. We measure gCO₂e 
 
 ## Consequences
 
-- The cache layer is part of the data design (Irena): `ReportStore.find_complete(brand, catalogue_version)` in `services/api/src/fairtag/storage.py`. The catalogue version is a SHA-256 hash of the brand's products.
-- Every lookup increments `fairtag_cache_lookups_total{result="hit"|"miss"}`, so the dashboard can show the cache-hit ratio.
+- The cache layer is part of the data design (Irena): `ReportStore.find_latest(brand, catalogue_version)` in `services/api/src/fairtag/storage.py` returns the newest complete audit, otherwise the newest one whose report is still pending. On an AMBER/RED grid every new audit is pending, so a lookup of complete audits only would miss every time and run the LLM again for each repeated request. The catalogue version is a SHA-256 hash of the brand's products, stored at import.
+- Every `find_latest` lookup increments `fairtag_cache_lookups_total{result="hit"|"miss"}`, so the dashboard can show the cache-hit ratio.
