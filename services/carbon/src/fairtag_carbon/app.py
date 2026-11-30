@@ -2,7 +2,7 @@
 
   GET  /carbon/status         -> level, intensity, zone, source, since
   GET  /carbon/tier           -> "large" (GREEN) | "small"
-  GET  /carbon/queue-allowed  -> true only in GREEN (the 24 h rule is in the Report CronJob)
+  GET  /carbon/queue-allowed  -> true only in GREEN (no caller at the moment, see below)
   POST /carbon/simulate       -> {"intensity": 250} or {"zone": "NO", "intensity": 80}
   GET  /metrics, /health
 
@@ -24,7 +24,7 @@ from fairtag_carbon.controller import CarbonController
 
 class SimulateRequest(BaseModel):
     intensity: float = Field(ge=0, le=2000)
-    zone: str | None = None  # default: the home zone (AT)
+    zone: str | None = None  # default: the zone llm-large is in now
 
 
 def create_app(controller: CarbonController, start_loop: bool = False) -> FastAPI:
@@ -50,6 +50,8 @@ def create_app(controller: CarbonController, start_loop: bool = False) -> FastAP
     def tier() -> dict:
         return {"tier": "large" if controller.level == "GREEN" else "small"}
 
+    # Kept on purpose for manual checks (curl, demo). No component calls it at the moment:
+    # the Report CronJob reads the level from /carbon/status instead.
     @app.get("/carbon/queue-allowed")
     def queue_allowed() -> dict:
         level = controller.level

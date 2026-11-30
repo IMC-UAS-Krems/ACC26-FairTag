@@ -41,11 +41,11 @@ component "Scaler" as SCALER
 component "Kubernetes API" as K8S <<external>>
 
 ' ---------------------------------------------------------------- interfaces
-interface "CarbonPolicy\nGET /carbon/tier\nGET /carbon/status\nGET /carbon/queue-allowed" as I_POLICY
-interface "CarbonSimulation\nPOST /carbon/simulate" as I_SIM
-interface "Metrics\nGET /metrics" as I_METRICS
+interface "CarbonPolicy\ntier()\nstatus()\nqueue_allowed()" as I_POLICY
+interface "CarbonSimulation\nsimulate()" as I_SIM
+interface "Metrics\nmetrics()" as I_METRICS
 interface "CarbonSignal\n(intensity per zone)" as I_SIGNAL
-interface "ModelScaling\nPOST /scale\nPOST /move" as I_SCALE
+interface "ModelScaling\nscale()\nmove()" as I_SCALE
 interface "ClusterControl" as I_K8S
 
 ' ---------------------------------------------------------------- provided (lollipop)
@@ -57,22 +57,22 @@ I_SCALE -- SCALER
 I_K8S -- K8S
 
 ' ---------------------------------------------------------------- required (socket)
-ORCH --( I_POLICY : GET /carbon/tier
-CRON --( I_POLICY : GET /carbon/status
-FE --( I_POLICY : GET /carbon/status
-DEMO --( I_SIM
-PROM --( I_METRICS
+ORCH --( I_POLICY : tier(), status()
+CRON --( I_POLICY : status()
+FE --( I_POLICY : status()
+DEMO --( I_SIM : simulate()
+PROM --( I_METRICS : metrics()
 P_SIG --( I_SIGNAL
-P_SCALE --( I_SCALE
+P_SCALE --( I_SCALE : scale(), move()
 SCALER --( I_K8S
 
 ' ---------------------------------------------------------------- inside: ports to parts (delegation)
-P_API --> POL : tier, status
-P_API --> SIG : simulate
+P_API --> POL : tier(), status()
+P_API --> SIG : simulate()
 P_MET --> MET
 SIG --> P_SIG
-POL --> P_SCALE : llm-large 0 / 1
-ZSEL --> P_SCALE : move llm-large
+POL --> P_SCALE : scale() llm-large to 0 / 1
+ZSEL --> P_SCALE : move() llm-large
 
 ' ---------------------------------------------------------------- inside: parts use each other
 POL ..> SIG : <<use>>\nintensity
@@ -81,8 +81,8 @@ MET ..> POL : <<use>>\nlevel, intensity
 
 note right of SCALER
   The only component allowed to change
-  llm-large: scale it on/off (POST /scale),
-  move it to another zone (POST /move).
+  llm-large: switch it on/off (ModelScaling.scale()),
+  move it to another zone (ModelScaling.move()).
 end note
 
 legend right
@@ -93,6 +93,7 @@ legend right
   arrow from a port to a part : the part does the work behind the port
   part ..> part : one part uses the other
   ""<<external>>"" outside the FairTag system
-  GET /carbon/queue-allowed still exists, but no one uses it at the moment.
+  CarbonPolicy.queue_allowed() still exists, but no one uses it at the moment.
+  The REST paths behind the operations are in carbon-design.md.
 endlegend
 @enduml

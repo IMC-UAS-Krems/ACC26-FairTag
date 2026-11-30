@@ -19,7 +19,7 @@ In GREEN the Report CronJob also works through the queue. It asks the Carbon Con
 Some extra rules:
 
 - The level only changes if we get the new value 2 times in a row (10 min). Otherwise the system would switch all the time when the value is around 150 or 300.
-- A simulated value (`POST /carbon/simulate`) is used right away, so the demo does not have to wait. Real readings from Electricity Maps still need 2 in a row.
+- A simulated value (`POST /carbon/simulate`) for the zone llm-large is in now changes the level right away, so the demo does not have to wait. Real readings from Electricity Maps still need 2 in a row.
 - If we get no value at all (Electricity Maps down and no simulated value), we use AMBER. That way the system keeps running but uses less energy.
 - A report waits max. 24 hours in the queue. After that it is created with the small model, also in AMBER and RED. The orchestrator checks this when the Report CronJob starts it, because it knows how old each report is.
 - One run of the Report CronJob starts new reports for max. 20 minutes. The rest waits for the next run. This is also checked in the orchestrator.
@@ -74,7 +74,7 @@ What other components can ask:
 | `GET /carbon/tier` | Main Orchestrator | `{"tier": "small"}` |
 | `GET /carbon/status` | Main Orchestrator, Report CronJob, frontend | `{"level": "AMBER", "intensity": 210, "zone": "AT", "source": "simulated", "since": "..."}` |
 | `GET /carbon/queue-allowed` | nobody at the moment (still available) | `{"allowed": false, "reason": "level RED"}` (true only in GREEN) |
-| `POST /carbon/simulate` | demo, SLO test | set a value by hand, e.g. `{"zone": "NO", "intensity": 80}`. `zone` is optional (default AT), so `{"intensity": 250}` also works |
+| `POST /carbon/simulate` | demo, SLO test | set a value by hand, e.g. `{"zone": "NO", "intensity": 80}`. `zone` is optional (default: the zone llm-large is in now), so `{"intensity": 250}` also works |
 | `GET /metrics` | Prometheus | carbon intensity, level, llm-large replicas, number of zone switches |
 | `GET /health` | Kubernetes | is the service running |
 

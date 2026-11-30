@@ -104,7 +104,11 @@ class CarbonController:
             self._decide_level(zone, self._intensity)
 
     def simulate(self, intensity: float, zone: str | None = None) -> dict:
-        """Set a value by hand (demo, SLO test). It is used right away."""
+        """Set a value by hand (demo, SLO test). Without a zone it is for the zone llm-large is in now.
+
+        It changes the level right away only for the zone llm-large is in now. For another zone it
+        counts as confirmed and is used once llm-large moves there.
+        """
         with self._lock:
             zone = zone or self._zone
             if zone not in self.settings.allowed_zones:

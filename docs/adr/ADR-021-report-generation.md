@@ -1,7 +1,7 @@
 # ADR-021: Report generation with Plotly
 
-- **Status:** Proposed
-- **Date:** XX.XX.2026
+- **Status:** Accepted
+- **Date:** 29.11.2026
 
 ## Context
 
@@ -24,7 +24,9 @@ The report generator is a Python module that takes the score and pair results (J
 - the cause of each gap (price, material or both)
 - a short written comment next to each chart
 
-The comments are written by the LLM (team decision, 29.11.2026). It uses the same model tier that the Carbon Controller gives for the matching: the large model in GREEN, the small model otherwise, and the small model if llm-large is not ready (ADR-002). The LLM only explains the findings in the chart, it does not suggest prices.
+The comments are written by the LLM (team decision, 29.11.2026). It uses the same model tier that the Carbon Controller gives for the matching (ADR-002): the large model in GREEN, the small model otherwise. If llm-large is not ready, the small model is used (ADR-018). Like the matching, it uses temperature 0 and a fixed seed, so the same audit gets the same text. The LLM only explains the findings in the chart, it does not suggest prices.
+
+Before the report is saved, the generator checks each comment. If a comment contains a price or a price recommendation, the generator uses a fixed fallback text instead.
 
 For each gap the report also shows `fair_price_w`: the price at which the gap would be 0. This is part of the analysis, not a recommendation.
 
@@ -41,7 +43,7 @@ The report only analyses and explains. It does not suggest new prices (scope of 
 **Disadvantages**
 - HTML reports are bigger than static images.
 - The format depends on the score/pair JSON from the data and AI part, so we have to agree on it early.
-- The LLM comments add one more LLM call per chart, and their text can be a bit different each time.
+- The LLM comments add one more LLM call per chart, and each comment has to be checked before it is saved.
 
 **Sustainability**
 

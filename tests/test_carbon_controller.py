@@ -475,8 +475,6 @@ def test_level_follows_the_zone_llm_large_runs_in():
 
 
 def test_level_uses_new_zones_confirmed_level_right_after_the_move():
-    """Found in the live demo: after a move the level kept the old zone's value.
-    NO was GREEN in both readings, so GREEN is confirmed there: used in the same check."""
     controller, em, _, clock = zone_controller()
     em.values.update({"AT": 300, "NO": 85, "PL": 600})  # AT is AMBER, NO is GREEN
     run_checks(controller, clock, 2)  # second check -> move to NO
