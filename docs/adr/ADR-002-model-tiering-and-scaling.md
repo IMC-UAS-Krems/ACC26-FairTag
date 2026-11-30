@@ -19,7 +19,7 @@ We use option 3.
 
 - **GREEN:** the orchestrator uses the large model. The large model runs with 1 replica.
 - **AMBER:** the orchestrator uses the small model. The large model keeps running with 1 replica, so it is ready when the electricity gets clean again.
-- **RED:** the orchestrator uses the small model. The Carbon Controller scales the large model down to 0 replicas, so it is switched off completely.
+- **RED:** the orchestrator uses the small model. The Carbon Controller asks the Scaler (`POST /scale`, ADR-008) to scale the large model down to 0 replicas, so it is switched off completely.
 
 The small model always runs with 1 replica, because the system has to keep working in every level.
 

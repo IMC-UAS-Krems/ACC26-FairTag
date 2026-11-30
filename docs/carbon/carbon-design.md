@@ -14,14 +14,15 @@ Depending on the value the system is in one of three levels:
 | AMBER | 150 to 300 | small | running, but not used (1 replica) | added to the queue |
 | RED | above 300 | small | switched off (0 replicas) | added to the queue |
 
-In GREEN the Report CronJob also works through the queue. Brands that were already audited are always served from the database, in every level.
+In GREEN the Report CronJob also works through the queue. It asks the Carbon Controller once per run (`GET /carbon/status`): GREEN means the queue may run and the large model is used. Brands that were already audited are always served from the database, in every level.
 
 Some extra rules:
 
 - The level only changes if we get the new value 2 times in a row (10 min). Otherwise the system would switch all the time when the value is around 150 or 300.
 - A simulated value (`POST /carbon/simulate`) is used right away, so the demo does not have to wait. Real readings from Electricity Maps still need 2 in a row.
 - If we get no value at all (Electricity Maps down and no simulated value), we use AMBER. That way the system keeps running but uses less energy.
-- A report waits max. 24 hours in the queue. After that it is created with the small model. The Report CronJob checks this, because it knows how old each report is.
+- A report waits max. 24 hours in the queue. After that it is created with the small model, also in AMBER and RED. The orchestrator checks this when the Report CronJob starts it, because it knows how old each report is.
+- One run of the Report CronJob starts new reports for max. 20 minutes. The rest waits for the next run. This is also checked in the orchestrator.
 
 Why 150 and 300? In Austria the average in 2025 was 169 gCO₂/kWh, the hourly values were between about 20 and 424, and the worst daily average was about 348 (Electricity Maps). So GREEN means "better than average" and RED means "really bad". All numbers can be changed in the config.
 
@@ -71,8 +72,8 @@ What other components can ask:
 | Endpoint | Who asks | Example answer |
 |---|---|---|
 | `GET /carbon/tier` | Main Orchestrator | `{"tier": "small"}` |
-| `GET /carbon/status` | Main Orchestrator, frontend | `{"level": "AMBER", "intensity": 210, "zone": "AT", "source": "simulated", "since": "..."}` |
-| `GET /carbon/queue-allowed` | Report CronJob | `{"allowed": false, "reason": "level RED"}` (true only in GREEN, the 24 h rule is checked by the Report CronJob) |
+| `GET /carbon/status` | Main Orchestrator, Report CronJob, frontend | `{"level": "AMBER", "intensity": 210, "zone": "AT", "source": "simulated", "since": "..."}` |
+| `GET /carbon/queue-allowed` | nobody at the moment (still available) | `{"allowed": false, "reason": "level RED"}` (true only in GREEN) |
 | `POST /carbon/simulate` | demo, SLO test | set a value by hand, e.g. `{"zone": "NO", "intensity": 80}`. `zone` is optional (default AT), so `{"intensity": 250}` also works |
 | `GET /metrics` | Prometheus | carbon intensity, level, llm-large replicas, number of zone switches |
 | `GET /health` | Kubernetes | is the service running |
