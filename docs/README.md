@@ -98,6 +98,13 @@ From [`carbon/carbon-design.md`](carbon/carbon-design.md). Signal: carbon intens
 - **Fail-open:** if no signal is available, the level is AMBER.
 - **Maximum waiting time:** a queued report waits at most 24 h; after that it is generated with the small model.
 
+Report CronJob settings (environment variables; defaults in [`config.py`](../services/api/src/fairtag/config.py)):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `MAX_REPORT_WAIT_H` | `24` | A queued report waits at most this long, then it is made with the small model. The alert `PendingReportTooOld` uses the same 24 h. |
+| `REPORT_TIME_BUDGET_S` | `1200` | The CronJob starts no new report after 20 min; the rest waits for the next run. Helm: `worker.reportTimeBudgetS`. |
+
 ---
 
 ## Usage
