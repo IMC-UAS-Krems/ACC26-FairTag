@@ -21,7 +21,10 @@ class Settings:
     carbon_url: str = "http://localhost:8001"
     http_timeout_s: float = 5.0
     material_weights_file: str = ""  # empty = the material_weights.yaml inside the image
-    max_reports_per_run: int = 10  # report CronJob: oldest first, the rest waits (30 min job deadline)
+    report_time_budget_s: float = 1200.0  # report CronJob: no new report after 20 min (job deadline 30 min)
+    # A queued report waits at most this long, then it is made with the small model (carbon-design.md).
+    # The alert PendingReportTooOld (charts/fairtag/files/prometheus/alert-rules.yml) uses the same 24 h.
+    max_report_wait_h: float = 24.0
 
 
 def get_settings() -> Settings:

@@ -27,15 +27,14 @@ Design notes:
 """
 
 import logging
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from fairtag.domain import AuditStatus, ModelTier
-from fairtag.reports import update_queue_metrics
+from fairtag.reports import REPORT_FAILURES
 
 log = logging.getLogger("fairtag.orchestrator")
-
-# carbon-design.md: a queued report waits at most 24 h, then it is made with the small model.
-MAX_REPORT_WAIT = timedelta(hours=24)
 
 
 class Orchestrator:
@@ -84,48 +83,76 @@ class Orchestrator:
         #    Jessica) so Grafana can compare GREEN / RED / cache hit.
 
     # ------------------------------------------------------------------ UC2
-    def process_pending_reports(self, queue_allowed: bool, tier: ModelTier | str, now: datetime | None = None) -> int:
+    def process_pending_reports(
+        self,
+        queue_allowed: bool,
+        tier: ModelTier,
+        now: datetime | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> int:
         """Generate the queued full reports (sequence diagram 2).
 
-        Called by the report CronJob (fairtag.worker) on every run, with the
-        Carbon Controller's answers to GET /carbon/queue-allowed and GET /carbon/tier.
-        24 h rule (carbon-design.md):
+        Called by the report CronJob (fairtag.worker) on every run. queue_allowed
+        and tier both come from one GET /carbon/status (GREEN = allowed + large).
+        24 h rule (carbon-design.md, settings.max_report_wait_h):
           - allowed (GREEN): all PENDING reports, with the controller's tier
           - not allowed: only reports that waited 24 h or more, with "small"
-        Oldest first, at most settings.max_reports_per_run per run (the rest
-        waits for the next run). A failing report is logged and stays
-        report_pending; save_report() sets it to complete.
+        Oldest first. Time budget: no new report is started after
+        settings.report_time_budget_s (20 min); the rest waits for the next run.
+        `now` is the time for the 24 h rule, `clock` measures the budget (both
+        can be replaced in the tests).
+        A failing report is logged, counted in fairtag_report_failures_total and
+        stays report_pending; it is tried at most once per run. save_report()
+        sets a report to complete.
+        The queue metrics are not set here: the API's /metrics calls
+        fairtag.reports.update_queue_metrics(), because this pod lives too short.
         Returns how many reports were completed.
         """
         now = now or datetime.now(UTC)
-        # 1. PENDING reports, oldest first, at most max_reports_per_run (the rest
-        #    waits for the next run). Outside GREEN only the overdue ones: they
-        #    are the oldest, so they are always at the front of this list.
-        pending = self.reports.list_pending(limit=self.settings.max_reports_per_run)
+        started = clock()
+        max_wait = timedelta(hours=self.settings.max_report_wait_h)
+
+        # 1. Check the tier once, before the loop: a bad value must not fail every report.
+        try:
+            tier = ModelTier(tier)
+        except ValueError:
+            log.warning("unexpected model tier %r; using small", tier)
+            tier = ModelTier.SMALL
         if not queue_allowed:
-            pending = [a for a in pending if now - a.created_at >= MAX_REPORT_WAIT]
             tier = ModelTier.SMALL
 
-        # 2. Load saved results, generate, save + COMPLETE. One failure never stops the run.
         completed = 0
-        for item in pending:
-            try:
-                audit = self.reports.get(item.audit_id)
-                if audit is None or audit.status != AuditStatus.REPORT_PENDING:
-                    log.info("report %s is no longer pending; skipped", item.audit_id)
-                    continue
-                report = self.report_generator.generate(audit.result, ModelTier(tier))
-                self.reports.save_report(item.audit_id, report)
-            except Exception:
-                log.exception("report %s failed; it stays pending", item.audit_id)
-                continue
-            completed += 1
-            log.info("report %s complete (tier %s)", item.audit_id, tier)
+        tried: set[str] = set()  # failed reports stay pending: try each one only once per run
+        while True:
+            # 2. Next PENDING reports, oldest first. Outside GREEN only the overdue
+            #    ones: they are the oldest, so they are always at the front.
+            batch = [a for a in self.reports.list_pending() if a.audit_id not in tried]
+            if not queue_allowed:
+                batch = [a for a in batch if now - a.created_at >= max_wait]
+            if not batch:
+                return completed
 
-        # 3. Queue metrics for the alerts (always, also when nothing ran).
-        update_queue_metrics(self.reports, now)
-        # 4.
-        return completed
+            for item in batch:
+                # 3. Time budget: stop starting new reports, the rest waits for the next run.
+                if clock() - started >= self.settings.report_time_budget_s:
+                    log.info("time budget of %.0f s used; the rest waits", self.settings.report_time_budget_s)
+                    return completed
+                tried.add(item.audit_id)
+
+                # 4. Load saved results, generate, save + COMPLETE. One failure never stops the run.
+                try:
+                    audit = self.reports.get(item.audit_id)
+                    if audit is None or audit.status != AuditStatus.REPORT_PENDING:
+                        log.info("report %s is no longer pending; skipped", item.audit_id)
+                        continue
+                    report = self.report_generator.generate(audit.result, tier)
+                    self.reports.save_report(item.audit_id, report)
+                except Exception:
+                    REPORT_FAILURES.inc()
+                    log.exception("report %s failed; it stays pending", item.audit_id)
+                    continue
+                completed += 1
+                log.info("report %s complete (tier %s)", item.audit_id, tier)
 
     # ------------------------------------------------------------------ UC3
     def get_audit(self, audit_id: str) -> dict:

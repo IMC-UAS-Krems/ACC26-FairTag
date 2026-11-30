@@ -1,83 +1,33 @@
-"""Report queue (UC2): 24 h rule, per-report error handling, per-run limit and queue metrics.
+"""Report queue (UC2): 24 h rule, per-report error handling, time budget and queue metrics.
 
-The real Reports DB (Irena, fairtag.interfaces.ReportStore) and the report
-generator (Jessica, task 9) are replaced by small in-memory fakes.
+The fakes (Reports DB, report generator) are in conftest.py.
 """
 
 import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+from conftest import NOW, FakeGenerator, FakeStore, audit, hours_ago
 from prometheus_client import REGISTRY
 
-from fairtag.config import Settings
+from fairtag.config import Settings, get_settings
 from fairtag.domain import AuditRecord, AuditStatus, ModelTier
 from fairtag.orchestrator import Orchestrator
 from fairtag.reports import update_queue_metrics
 
-NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
+LARGE, SMALL = ModelTier.LARGE, ModelTier.SMALL
 
 
-def hours_ago(h: float) -> datetime:
-    return NOW - timedelta(hours=h)
+class FakeClock:
+    """Seconds like time.monotonic(); every call moves `step` seconds forward."""
 
+    def __init__(self, step: float = 0.0):
+        self.t = -step
+        self.step = step
 
-def audit(audit_id: str, created_at: datetime, status: AuditStatus = AuditStatus.REPORT_PENDING) -> AuditRecord:
-    return AuditRecord(
-        audit_id=audit_id,
-        brand_id="uniqlo",
-        catalogue_version="v1",
-        status=status,
-        created_at=created_at,
-        model_tier=ModelTier.SMALL,
-        result={"audit_id": audit_id, "score": 0.8},
-    )
-
-
-class FakeStore:
-    """In-memory Reports DB with the methods of fairtag.interfaces.ReportStore that the queue uses."""
-
-    def __init__(self, audits: list[AuditRecord], fail_save: set[str] | None = None):
-        self.audits = {a.audit_id: a for a in audits}
-        self.fail_save = fail_save or set()
-        self.limits: list[int] = []
-
-    def _pending(self) -> list[AuditRecord]:
-        pending = [a for a in self.audits.values() if a.status == AuditStatus.REPORT_PENDING]
-        return sorted(pending, key=lambda a: a.created_at)
-
-    def list_pending(self, limit: int = 10) -> list[AuditRecord]:
-        self.limits.append(limit)
-        return self._pending()[:limit]
-
-    def get(self, audit_id: str) -> AuditRecord | None:
-        return self.audits.get(audit_id)
-
-    def save_report(self, audit_id: str, report: dict) -> None:
-        if audit_id in self.fail_save:
-            raise OSError("disk full")
-        self.audits[audit_id] = replace(self.audits[audit_id], status=AuditStatus.COMPLETE, report=report)
-
-    def pending_stats(self, now: datetime) -> tuple[int, float]:
-        pending = self._pending()
-        return len(pending), (now - pending[0].created_at).total_seconds() if pending else 0.0
-
-    @property
-    def pending(self) -> set[str]:
-        return {a.audit_id for a in self._pending()}
-
-
-class FakeGenerator:
-    def __init__(self, fail_for: set[str] | None = None):
-        self.calls: list[tuple[str, str]] = []
-        self.fail_for = fail_for or set()
-
-    def generate(self, result: dict, tier: ModelTier) -> dict:
-        audit_id = result["audit_id"]
-        self.calls.append((audit_id, tier))
-        if audit_id in self.fail_for:
-            raise RuntimeError("LLM timeout")
-        return {"audit_id": audit_id, "tier": tier}
+    def __call__(self) -> float:
+        self.t += self.step
+        return self.t
 
 
 def make(store, generator, settings: Settings | None = None) -> Orchestrator:
@@ -96,6 +46,10 @@ def gauge(name: str) -> float:
     return REGISTRY.get_sample_value(name)
 
 
+def failures() -> float:
+    return REGISTRY.get_sample_value("fairtag_report_failures_total")
+
+
 def three_reports() -> list[AuditRecord]:
     return [audit("new", hours_ago(1)), audit("oldest", hours_ago(30)), audit("middle", hours_ago(5))]
 
@@ -103,22 +57,22 @@ def three_reports() -> list[AuditRecord]:
 # 1
 def test_green_processes_all_oldest_first_with_controller_tier():
     store, gen = FakeStore(three_reports()), FakeGenerator()
-    make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
-    assert gen.calls == [("oldest", "large"), ("middle", "large"), ("new", "large")]
+    make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW)
+    assert gen.calls == [("oldest", LARGE), ("middle", LARGE), ("new", LARGE)]
 
 
 # 2
 def test_green_uses_small_model_when_controller_says_small():
     store, gen = FakeStore(three_reports()), FakeGenerator()
-    make(store, gen).process_pending_reports(queue_allowed=True, tier="small", now=NOW)
-    assert {tier for _, tier in gen.calls} == {"small"}
+    make(store, gen).process_pending_reports(queue_allowed=True, tier=SMALL, now=NOW)
+    assert {tier for _, tier in gen.calls} == {SMALL}
 
 
 # 3 + 4
 def test_not_green_only_reports_older_than_24h_with_small_model():
     store, gen = FakeStore(three_reports()), FakeGenerator()
-    done = make(store, gen).process_pending_reports(queue_allowed=False, tier="large", now=NOW)
-    assert gen.calls == [("oldest", "small")]  # even if the tier says "large"
+    done = make(store, gen).process_pending_reports(queue_allowed=False, tier=LARGE, now=NOW)
+    assert gen.calls == [("oldest", SMALL)]  # even if the tier says "large"
     assert done == 1
     assert store.pending == {"new", "middle"}  # still PENDING
 
@@ -126,89 +80,144 @@ def test_not_green_only_reports_older_than_24h_with_small_model():
 # 5
 def test_exactly_24h_counts_as_waited_long_enough():
     store, gen = FakeStore([audit("a", hours_ago(24)), audit("b", hours_ago(23.99))]), FakeGenerator()
-    make(store, gen).process_pending_reports(queue_allowed=False, tier="small", now=NOW)
-    assert gen.calls == [("a", "small")]
+    make(store, gen).process_pending_reports(queue_allowed=False, tier=SMALL, now=NOW)
+    assert gen.calls == [("a", SMALL)]
+
+
+def test_max_wait_comes_from_settings():
+    store, gen = FakeStore(three_reports()), FakeGenerator()
+    settings = replace(Settings(), max_report_wait_h=4)
+    make(store, gen, settings).process_pending_reports(queue_allowed=False, tier=SMALL, now=NOW)
+    assert [a for a, _ in gen.calls] == ["oldest", "middle"]
+
+
+def test_max_wait_default_is_24h_and_can_be_set_by_environment(monkeypatch):
+    assert Settings().max_report_wait_h == 24
+    monkeypatch.setenv("MAX_REPORT_WAIT_H", "12")
+    assert get_settings().max_report_wait_h == 12
 
 
 # 6 + 9
 def test_reports_are_saved_completed_and_counted():
     store, gen = FakeStore(three_reports()), FakeGenerator()
-    done = make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
+    done = make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW)
     assert done == 3
     assert store.pending == set()
     saved = store.get("oldest")
     assert saved.status == AuditStatus.COMPLETE
-    assert saved.report == {"audit_id": "oldest", "tier": "large"}
+    assert saved.report == {"audit_id": "oldest", "tier": LARGE}
 
 
 # 7
-def test_failing_generation_is_logged_stays_pending_and_next_continues(caplog):
+def test_failing_generation_is_logged_counted_stays_pending_and_next_continues(caplog):
     store, gen = FakeStore(three_reports()), FakeGenerator(fail_for={"middle"})
+    before = failures()
     with caplog.at_level(logging.ERROR, logger="fairtag.orchestrator"):
-        done = make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
+        done = make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW)
     assert done == 2
     assert store.pending == {"middle"}
     assert [a for a, _ in gen.calls] == ["oldest", "middle", "new"]
     assert "middle" in caplog.text
+    assert failures() == before + 1
 
 
 # 8
-def test_failing_save_is_logged_stays_pending_and_next_continues(caplog):
+def test_failing_save_is_logged_counted_stays_pending_and_next_continues(caplog):
     store, gen = FakeStore(three_reports(), fail_save={"oldest"}), FakeGenerator()
+    before = failures()
     with caplog.at_level(logging.ERROR, logger="fairtag.orchestrator"):
-        done = make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
+        done = make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW)
     assert done == 2
     assert store.pending == {"oldest"}
     assert "oldest" in caplog.text
+    assert failures() == before + 1
+
+
+def test_failed_reports_are_tried_only_once_per_run():
+    """Failed reports stay pending, so list_pending() returns them again: the run must still end.
+
+    Until the store can skip failed reports (message to Irena), 10 failing reports at the
+    front of the queue block the ones behind them for this run.
+    """
+    pending = [audit(f"r{i:02d}", hours_ago(30 - i)) for i in range(12)]
+    store, gen = FakeStore(pending), FakeGenerator(fail_for={a.audit_id for a in pending})
+    done = make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW)
+    assert done == 0
+    assert len(gen.calls) == 10  # one page of list_pending(), each one tried once
+    assert len({a for a, _ in gen.calls}) == 10
 
 
 # 10
-def test_empty_queue_does_nothing_and_metrics_are_zero():
+def test_empty_queue_does_nothing():
     store, gen = FakeStore([]), FakeGenerator()
-    done = make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
+    done = make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW)
     assert done == 0
     assert gen.calls == []
-    assert gauge("fairtag_pending_reports") == 0
-    assert gauge("fairtag_oldest_pending_report_age_seconds") == 0
+
+
+def test_more_than_one_page_of_pending_reports_is_processed():
+    pending = [audit(f"r{i:02d}", hours_ago(30 - i)) for i in range(25)]
+    store, gen = FakeStore(pending), FakeGenerator()
+    done = make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW)
+    assert done == 25
+    assert [a for a, _ in gen.calls] == [a.audit_id for a in pending]  # oldest first
+
+
+# Time budget: no new report is started after report_time_budget_s
+def test_time_budget_stops_starting_new_reports_rest_waits(caplog):
+    pending = [audit(f"r{i}", hours_ago(i)) for i in range(1, 6)]  # r5 is the oldest
+    store, gen = FakeStore(pending), FakeGenerator()
+    settings = replace(Settings(), report_time_budget_s=1200)
+    clock = FakeClock(step=500)  # 500 s per clock reading: start 0, then 500, 1000, 1500
+    with caplog.at_level(logging.INFO, logger="fairtag.orchestrator"):
+        done = make(store, gen, settings).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW, clock=clock)
+    assert done == 2
+    assert [a for a, _ in gen.calls] == ["r5", "r4"]
+    assert store.pending == {"r1", "r2", "r3"}
+    assert "time budget" in caplog.text
+
+
+def test_time_budget_default_is_20_min_and_can_be_set_by_environment(monkeypatch):
+    assert Settings().report_time_budget_s == 20 * 60
+    monkeypatch.setenv("REPORT_TIME_BUDGET_S", "300")
+    assert get_settings().report_time_budget_s == 300
+
+
+# Tier: checked once, before the loop
+def test_tier_string_from_controller_is_turned_into_model_tier():
+    store, gen = FakeStore([audit("a", hours_ago(2))]), FakeGenerator()
+    make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
+    assert gen.calls == [("a", LARGE)]
+    assert isinstance(gen.calls[0][1], ModelTier)
+
+
+def test_unexpected_tier_logs_raw_value_and_uses_small(caplog):
+    store, gen = FakeStore(three_reports()), FakeGenerator()
+    with caplog.at_level(logging.WARNING, logger="fairtag.orchestrator"):
+        done = make(store, gen).process_pending_reports(queue_allowed=True, tier="huge", now=NOW)
+    assert done == 3  # one bad value does not make every report fail
+    assert {tier for _, tier in gen.calls} == {SMALL}
+    assert "'huge'" in caplog.text
+
+
+# Queue metrics: the API's /metrics calls update_queue_metrics(), not the CronJob
+def test_process_pending_reports_does_not_update_queue_metrics():
+    store, gen = FakeStore(three_reports()), FakeGenerator()
+    make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW)
+    assert store.stats_calls == 0
 
 
 # 11 + 12
-def test_metrics_show_what_is_still_pending_after_the_run():
-    store, gen = FakeStore(three_reports()), FakeGenerator(fail_for={"middle"})
-    make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
-    assert gauge("fairtag_pending_reports") == 1
-    assert gauge("fairtag_oldest_pending_report_age_seconds") == 5 * 3600
+def test_update_queue_metrics_shows_what_is_pending():
+    update_queue_metrics(FakeStore(three_reports()), NOW)
+    assert gauge("fairtag_pending_reports") == 3
+    assert gauge("fairtag_oldest_pending_report_age_seconds") == 30 * 3600
 
 
-# 13
-def test_metrics_are_updated_even_when_nothing_may_run():
-    store, gen = FakeStore(three_reports()), FakeGenerator()
-    make(store, gen).process_pending_reports(queue_allowed=False, tier="small", now=NOW)
-    assert gauge("fairtag_pending_reports") == 2
-    assert gauge("fairtag_oldest_pending_report_age_seconds") == 5 * 3600
-
-
-# 17 (Jessica's addition): max. reports per run, oldest first, rest waits
-def test_max_reports_per_run_takes_oldest_and_rest_waits():
-    pending = [audit(f"r{i}", hours_ago(i)) for i in range(1, 6)]  # r5 is the oldest
-    store, gen = FakeStore(pending), FakeGenerator()
-    settings = replace(Settings(), max_reports_per_run=2)
-    done = make(store, gen, settings).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
-    assert done == 2
-    assert [a for a, _ in gen.calls] == ["r5", "r4"]
-    assert store.limits == [2]  # the limit is passed to the store's list_pending()
-    assert store.pending == {"r1", "r2", "r3"}
-
-
-def test_max_reports_per_run_default_is_10():
-    assert Settings().max_reports_per_run == 10
-
-
-def test_max_reports_per_run_can_be_set_by_environment(monkeypatch):
-    from fairtag.config import get_settings
-
-    monkeypatch.setenv("MAX_REPORTS_PER_RUN", "3")
-    assert get_settings().max_reports_per_run == 3
+def test_update_queue_metrics_empty_queue_is_zero():
+    update_queue_metrics(FakeStore([]), NOW)
+    assert gauge("fairtag_pending_reports") == 0
+    assert gauge("fairtag_oldest_pending_report_age_seconds") == 0
 
 
 def test_update_queue_metrics_default_time_is_now():
@@ -225,7 +234,7 @@ def test_report_no_longer_pending_is_skipped():
         return replace(store.audits[audit_id], status=AuditStatus.COMPLETE)
 
     store.get = get_already_complete
-    done = make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
+    done = make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW)
     assert done == 0
     assert gen.calls == []
 
@@ -233,12 +242,11 @@ def test_report_no_longer_pending_is_skipped():
 def test_unknown_audit_is_skipped():
     store, gen = FakeStore([audit("a", hours_ago(2))]), FakeGenerator()
     store.get = lambda audit_id: None
-    assert make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW) == 0
+    assert make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW) == 0
     assert gen.calls == []
 
 
 def test_generator_gets_saved_result_and_model_tier():
     store, gen = FakeStore([audit("a", hours_ago(2))]), FakeGenerator()
-    make(store, gen).process_pending_reports(queue_allowed=True, tier="large", now=NOW)
-    assert gen.calls == [("a", ModelTier.LARGE)]
-    assert isinstance(gen.calls[0][1], ModelTier)
+    make(store, gen).process_pending_reports(queue_allowed=True, tier=LARGE, now=NOW)
+    assert gen.calls == [("a", LARGE)]
