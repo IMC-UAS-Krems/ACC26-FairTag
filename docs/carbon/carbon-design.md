@@ -19,6 +19,7 @@ In GREEN the Report CronJob also works through the queue. Brands that were alrea
 Some extra rules:
 
 - The level only changes if we get the new value 2 times in a row (10 min). Otherwise the system would switch all the time when the value is around 150 or 300.
+- A simulated value (`POST /carbon/simulate`) is used right away, so the demo does not have to wait. Real readings from Electricity Maps still need 2 in a row.
 - If we get no value at all (Electricity Maps down and no simulated value), we use AMBER. That way the system keeps running but uses less energy.
 - A report waits max. 24 hours in the queue. After that it is created with the small model. The Report CronJob checks this, because it knows how old each report is.
 
@@ -100,6 +101,7 @@ Rules:
 - if two possible zones are less than 50 gCO₂/kWh apart, we take the cheaper one
 - we only switch if the other zone is at least 50 gCO₂/kWh better than the current one, because starting the model again also costs energy
 - the other zone has to be better 2 times in a row (10 min)
+- after a switch, the level comes from the new zone, but only once it is confirmed there (2 readings in a row at the same level); until then the level stays as it was (ADR-001, ADR-018)
 - max. one switch every 15 min
 
 To switch, the Zone Selector calls `POST /move` on the Scaler. The Scaler changes the node selector of llm-large. Kubernetes then starts the new pod in the other zone and only stops the old one when the new one is ready, so llm-large keeps answering. If llm-large is not ready, the orchestrator uses the small model. How the infrastructure does this is in ADR-016.

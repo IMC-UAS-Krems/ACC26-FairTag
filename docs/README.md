@@ -33,8 +33,7 @@ It is also designed to be **energy-aware**: when the electricity grid is carbon-
 3. **Gap** `G = (Q_w − Q_m) / Q_m × 100%`
 4. **Equity score** `S = max(0, 100 − |G|)`, where 100 means perfectly fair.
 
-*Example:* a women's tee at €25 (100% polyester, M=3, Q=8.33) vs. a men's tee at €20 (100% cotton, M=6, Q=3.33) gives G=150%, so **S=0**.
-`TODO: replace with a real example from the synthetic data.`
+*Example* (from the sample data in [`data-ai/sample_audit.json`](data-ai/sample_audit.json)): a women's relaxed tee at €24.99 (60% cotton / 40% polyester, M=4.8, Q=5.21) vs. the men's version at €19.99 (100% cotton, M=6, Q=3.33) gives G=56.27%, so **S=43.73**. The gap would be 0 at a women's price of €15.99. Details: [Data and AI design](data-ai/data-ai-design.md).
 
 The material values are **configuration, not database data**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
 
@@ -76,8 +75,8 @@ UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs:
 | **FairTag API / Orchestrator** (FastAPI) | Central decision point: cache lookup → carbon tier → route (full report now or queued) | Lucía (skeleton), team |
 | **Carbon Controller** | Grid carbon intensity from Electricity Maps (zone AT) or a simulated signal; decides GREEN / AMBER / RED | Jessica |
 | **Scaler (scaling hook)** | The only component allowed to change `llm-large` through the Kubernetes API: scale it (0 ↔ 1, `POST /scale`) and move it to another zone (`POST /move`); called by the Carbon Controller | Lucía |
-| **Matching agent** | LLM agent (via Ollama, large or small model) that pairs women's/men's products. `TODO: confirm framework (LangGraph?)` | Irena |
-| **Scoring engine** | Deterministic weighted-material formula | Irena |
+| **Matching agent** | "FairTag Matchmaker": LLM agent (via Ollama, large or small model) that pairs women's/men's products in visible steps, with fallbacks; plain Python, no agent framework (`services/api/src/fairtag/matching.py`, [design](data-ai/data-ai-design.md)) | Irena |
+| **Scoring engine** | Deterministic weighted-material formula (`services/api/src/fairtag/scoring.py`, [design](data-ai/data-ai-design.md)) | Irena |
 | **Report Generator** | Plotly charts, statistics and suggestions (clean grid only) | Jessica |
 | **Report CronJob** | Picks up PENDING reports and processes them when the Carbon Controller allows it | Jessica (script), Lucía (manifest) |
 | **PostgreSQL** | Catalogues, audit results, report queue; persistent volume, so no data is lost on restart (N4) | Irena (schema), Lucía (deployment) |
@@ -98,6 +97,13 @@ From [`carbon/carbon-design.md`](carbon/carbon-design.md). Signal: carbon intens
 - **Hysteresis:** the level only changes after 2 consecutive readings (10 minutes), to avoid flapping.
 - **Fail-open:** if no signal is available, the level is AMBER.
 - **Maximum waiting time:** a queued report waits at most 24 h; after that it is generated with the small model.
+
+Report CronJob settings (environment variables; defaults in [`config.py`](../services/api/src/fairtag/config.py)):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `MAX_REPORT_WAIT_H` | `24` | A queued report waits at most this long, then it is made with the small model. The alert `PendingReportTooOld` uses the same 24 h. |
+| `REPORT_TIME_BUDGET_S` | `1200` | The CronJob starts no new report after 20 min; the rest waits for the next run. Helm: `worker.reportTimeBudgetS`. |
 
 ---
 
@@ -293,6 +299,7 @@ docs/                 documentation
 ├── architecture.md   specification, use cases, ADRs
 ├── adr/              one file per ADR
 ├── carbon/           carbon-aware design and SLO test report
+├── data-ai/          data and AI design, sample audit JSON
 └── diagrams/         UML diagrams (PlantUML + PNG)
 services/             one folder per service (api, carbon, scaler), each with its own Dockerfile
 tests/                tests (run by CI, ≥ 90 % coverage)
@@ -345,14 +352,20 @@ docker-compose.yml    local development setup
 
 ### Irena Shaleva: Data and AI agent
 - Generate synthetic catalogues from the small real dataset
+- Label the ground-truth women's/men's pairs in the synthetic catalogues, for evaluating the matching
+- Build catalogue ingestion: read brand catalogues in any format, validate them (product, price, materials, gender) and load them into the database (F1)
 - Build the named matching agent (internal steps visible) with large and small LLM via Ollama, with the model tier exposed as a parameter
+- Make the matching output robust: validate the LLM's pair list against a fixed JSON format and fall back when the answer is invalid
 - Build the deterministic scoring service with determinism tests (N1)
+- Aggregate the scores per product type and for the whole catalogue
 - Design the database and justify each store
 - Implement the cache layer (existing audits are never recomputed)
-- Emit AI metrics (matching confidence, duration, model used, score distribution) and define the AI Grafana panels
+- Build the AI evaluation suite (`tests/ai_eval`): F1 of the large and small model against the ground truth (S5), run by CD on a GREEN grid
+- Emit AI metrics (matching confidence, duration, model used, score distribution) and define the AI Grafana panels (`ai.json`)
 - Publish a sample JSON of a score and pair list early, so A can build the report and frontend against it
-- ADRs: data generation, LLM matching with deterministic scoring, storage
-- Diagrams: domain-model class diagram; sequences "Request audit report" and "Retrieve cached report"
+- Replace the README scoring example with a real one from the synthetic data
+- ADRs: data generation, LLM matching with deterministic scoring, storage; review ADR-005 and ADR-006 from Checkpoint 1
+- Diagrams: domain-model class diagram; sequences "Request audit report" and "Retrieve cached report"; re-render the outdated PNG of sequence diagram 1
 - Own tests
 
 ### Shared
