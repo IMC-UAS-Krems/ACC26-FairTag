@@ -1,4 +1,4 @@
-# ADR-019: Measuring energy and CO₂ with CodeCarbon plus estimation
+# ADR-019: Measuring energy and CO₂: CodeCarbon in CI, our own estimate in the services
 
 - **Status:** Proposed
 - **Date:** XX.XX.2026
@@ -7,44 +7,55 @@
 
 ADR-001, ADR-002 and ADR-018 change the behaviour of FairTag to save CO₂. To show that this really works, we have to measure it, and the SLOs must still hold at the same time.
 
-CodeCarbon can measure the energy of a program, but only inside the container where it runs. It does not see idle pods (for example llm-large in AMBER), Kubernetes itself, the database or the network. So CodeCarbon alone would show a saving that is too optimistic.
+Our first plan was to run CodeCarbon in every service that uses an LLM. This does not work: CodeCarbon needs an older version of httpx than our API, so pip cannot install both in one environment. In CI it already has its own virtual environment for this reason (`.github/workflows/ci.yaml`). Inside the services it cannot run.
+
+CodeCarbon also only sees the container where it runs. It does not see idle pods (for example llm-large in AMBER), Kubernetes itself, the database or the network.
 
 ## Options
 
-1. **Only CodeCarbon.** Easy to add to our Python services, but it misses everything outside the containers.
+1. **Only CodeCarbon.** Not possible inside the services (httpx conflict, see above).
 2. **Only an estimate** (power of the hardware multiplied by time). Covers the whole system, but it is rough and does not show the difference per audit.
 3. **Kepler** (estimates the energy per container in Kubernetes). Measures all pods, but it is harder to set up and does not work well on every minikube setup.
-4. **CodeCarbon for the work we do, plus a simple estimate for what CodeCarbon does not see.** Measured values where possible, estimated values for the rest, both clearly marked.
+4. **CodeCarbon for the work we do, plus a simple estimate for what CodeCarbon does not see.** Our first choice, but it fails because of the httpx conflict.
+5. **CodeCarbon only in CI, and our own estimate in the services.** Every run is timed and turned into energy and CO₂ with power × time × intensity. Idle and switching time are estimated from metrics.
 
 ## Decision
 
-We use option 4.
+We use option 5 (after Ivan's feedback).
 
-- **CodeCarbon** runs in every service that uses an LLM. For each audit we save energy (kWh), CO₂ (gCO₂e), level, model and zone.
-- **Estimate for idle time:** for llm-large while it runs but is not used (AMBER), and for the overlap during a zone switch, we calculate the energy as power multiplied by time. The time comes from the metrics `llm_large_replicas` and `carbon_zone_switches_total`.
-- **CO₂ per zone:** the energy is multiplied by the carbon intensity of the zone where it was used.
+- **CodeCarbon** only measures the CI test runs, in its own virtual environment (ADR-009). These are real measurements (or CodeCarbon's own estimate if there is no power sensor).
+- **Per audit and per report** we estimate ourselves (`fairtag.energy`):
+  - energy (Wh) = power of the model tier (W) × time (s) / 3600
+  - CO₂ (g) = energy (kWh) × carbon intensity (gCO₂/kWh) at that moment
+  - The power per tier is a setting (`LLM_SMALL_POWER_W` = 10 W, `LLM_LARGE_POWER_W` = 30 W). These are rough laptop estimates, not measured values.
+  - The intensity comes from the Carbon Controller (`GET /carbon/status`). If it is unknown, we count the energy but not the CO₂. We never guess it.
+  - Metrics: `fairtag_energy_wh_total` and `fairtag_co2_grams_total` (labels `kind` = audit/report and `tier`), and the histogram `fairtag_co2_grams_per_run`.
+  - The report CronJob pod lives too short to be scraped by Prometheus. So every report also saves its own footprint (energy, CO₂, tier, intensity, `"method": "estimated"`).
+- **Idle and zone switch:** for llm-large while it runs but is not used (AMBER), and for the overlap during a zone switch, we calculate power × time (`scripts/estimate_idle_co2.py`). The time comes from the metrics `fairtag_scaler_desired_replicas{deployment="llm-large"}` and `carbon_zone_switches_total`.
 - **Baseline:** we compare FairTag over a simulated day with a version that always uses llm-large in Austria and creates every report right away. Our goal is at least 30 % less CO₂.
-- All values are shown in the carbon Grafana dashboard. Measured and estimated values are shown separately.
+- Measured values (CodeCarbon, CI) and estimated values (services, idle, switch) are always shown separately, in the carbon Grafana dashboard and in the SLO test report.
 
 ## Trade-offs
 
 **Advantages**
-- The main part (the LLM work) is measured per audit.
-- Idle and switching energy is not forgotten, even if it is only estimated.
-- The baseline shows clearly how much the carbon-aware behaviour saves.
+- No dependency conflict: the services stay as they are.
+- Every audit and report has a CO₂ value, and it uses the real intensity of that moment and zone.
+- Idle and switching energy is not forgotten.
+- The formula is simple, so everyone in the team can explain and check it.
 
 **Disadvantages**
-- The estimates are less exact than real measurements.
+- The CO₂ per audit is an estimate, not a measurement. The power values are guesses for one laptop. If they are wrong, all values are wrong by the same factor, so comparisons (GREEN vs RED, small vs large) still hold, but the absolute numbers do not.
+- A failing run is not counted (it is tried again later), so we count slightly too little.
 - Kubernetes itself, the database and the network are still not included.
 - Everything runs on one laptop, so the numbers are not the same as on real servers.
 
 **Sustainability**
 
-Without measuring, we could only claim that the system saves CO₂. With this approach we can show it and see which part saves the most (small model, switching off llm-large, or the zone switch). CodeCarbon itself uses very little energy.
+Without numbers, we could only claim that the system saves CO₂. With this approach we can show it and see which part saves the most (small model, switching off llm-large, or the zone switch). The estimate itself uses almost no energy.
 
 ## Consequences
 
-- Every service that uses an LLM starts a CodeCarbon tracker for each audit.
-- The Carbon Controller provides the metrics for the estimate.
-- The SLO test report has a table with the CO₂ results and a section with the limits of the measurement.
+- `fairtag.energy.measure()` wraps every report in the report CronJob, and every audit in `analyse_brand()` (owner: Lucía).
+- The Carbon Controller provides the intensity and the metrics for the idle estimate.
+- The SLO test report has a table with the CO₂ results, clearly marked as estimated, and a section with the limits of the estimate.
 - An infrastructure-level estimate with Kepler (stretch goal in the infrastructure part) could later be compared with our numbers.

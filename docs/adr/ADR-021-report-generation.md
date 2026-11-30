@@ -44,5 +44,5 @@ Reports are created only once per audit and only in GREEN (or after 24 h in the 
 ## Consequences
 
 - The report generator is called by the orchestrator (GREEN) or by the Report CronJob (queued reports).
-- CodeCarbon also measures the report generation (ADR-019).
+- The energy and CO₂ of each report generation are estimated (power × time × intensity) and saved in the report (ADR-019).
 - The written explanation may use the LLM; if so, it follows the same model tier as the matching (ADR-002).

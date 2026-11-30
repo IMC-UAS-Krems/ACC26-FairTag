@@ -41,7 +41,7 @@ The thresholds are based on the Austrian grid in 2025: the average was 169 gCO�
 
 **Sustainability**
 
-In AMBER and RED the small model is used, which needs less energy. In RED the large model is switched off completely, so it does not use energy while it is idle. We measure the effect with CodeCarbon and compare it to a version that always uses the large model. Our goal is at least 30 % less CO₂.
+In AMBER and RED the small model is used, which needs less energy. In RED the large model is switched off completely, so it does not use energy while it is idle. We estimate the effect (power × time × carbon intensity, ADR-019) and compare it to a version that always uses the large model. Our goal is at least 30 % less CO₂.
 
 ## Consequences
 
