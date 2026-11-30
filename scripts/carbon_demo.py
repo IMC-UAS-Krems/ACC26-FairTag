@@ -97,6 +97,7 @@ class Demo:
         return self.request(method, f"{self.carbon_url}{path}", body)
 
     def simulate(self, intensity: float, zone: str | None = None) -> dict:
+        """Set a value by hand. Without a zone the controller uses the zone llm-large is in now."""
         body: dict = {"intensity": intensity}
         if zone:
             body["zone"] = zone
@@ -123,13 +124,15 @@ class Demo:
     def show_state(self) -> dict:
         status = self.carbon("/carbon/status")
         tier = self.carbon("/carbon/tier").get("tier")
-        queue = self.carbon("/carbon/queue-allowed")
+        level = status.get("level")
+        # Same rule as the Report CronJob (one GET /carbon/status per run): reports run only in GREEN.
+        reports = "allowed" if level == "GREEN" else "not allowed, they wait in the queue"
         self.out(
-            f"  level:         {status.get('level')}  ({status.get('intensity')} gCO2/kWh, "
+            f"  level:         {level}  ({status.get('intensity')} gCO2/kWh, "
             f"zone {status.get('zone', '-')}, source {status.get('source')})"
         )
         self.out(f"  model tier:    {tier}")
-        self.out(f"  reports now:   {'allowed' if queue.get('allowed') else 'not allowed'} ({queue.get('reason')})")
+        self.out(f"  reports now:   {reports} (level {level})")
         self.out(f"  {LARGE_MODEL}:     {self.llm_large()}")
         return status
 
@@ -196,10 +199,8 @@ class Demo:
             self.out(f"  waiting for the controller's checks ... still in {status.get('zone')} ({left:.0f} s left)")
             self.sleep(min(self.poll_s, left))
             status = self.carbon("/carbon/status")
+        # The level comes from NO right away: its 80 was set by hand, so it counts as confirmed.
         self.out("  Moved to NO: the large model now runs where the electricity is cleanest.")
-        # After a move the controller keeps the old zone's level until its next confirmed readings;
-        # sending NO's value again applies it right away (simulate works on the current zone at once).
-        self.simulate(80, "NO")
         self.show_state()
         return True
 

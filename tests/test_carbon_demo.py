@@ -7,6 +7,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import carbon_demo
 import pytest
 from carbon_demo import Demo, ServiceError, http_json
+from fastapi.testclient import TestClient
+from test_carbon_controller import FIVE_MIN, FakeClock, make_controller
+
+from fairtag_carbon.app import create_app
 
 
 class FakeServices:
@@ -32,7 +36,7 @@ class FakeServices:
             raise ServiceError(f"{url} is not reachable (connection refused)")
         path = url.split(":8001", 1)[1]
         if path == "/carbon/simulate":
-            zone = body.get("zone", "AT")
+            zone = body.get("zone", self.zone)  # no zone -> the zone llm-large is in now (#10)
             if zone not in self.zones:
                 raise ServiceError("POST answered 422: zone must be one of AT", 422)
             self.values[zone] = body["intensity"]
@@ -43,12 +47,11 @@ class FakeServices:
             if "NO" in self.values and self.zone != "NO":
                 self.status_calls_after_no += 1
                 if self.status_calls_after_no > self.move_after:
-                    self.zone = "NO"  # like the real controller: the level only follows later
+                    self.zone = "NO"  # like the real controller: the level follows NO's confirmed value at once
+                    self._apply(self.values["NO"])
             return self.status()
         if path == "/carbon/tier":
             return {"tier": "large" if self.level == "GREEN" else "small"}
-        if path == "/carbon/queue-allowed":
-            return {"allowed": self.level == "GREEN", "reason": f"level {self.level}"}
         raise AssertionError(path)
 
     def _apply(self, value):
@@ -67,13 +70,13 @@ def make_demo(fake, **kw):
         clock["t"] += s
 
     kw.setdefault("pause", False)
+    kw.setdefault("sleep", sleep)
     demo = Demo(
         "http://localhost:8001/",
         "http://localhost:8002",
         "dev-token",
         request=fake,
         out=lines.append,
-        sleep=sleep,
         clock=lambda: clock["t"],
         **kw,
     )
@@ -121,7 +124,45 @@ def test_zone_switch_waits_for_the_move():
     assert "GREEN  (80" in after and "zone NO" in after
     sim = "http://localhost:8001/carbon/simulate"
     assert ("POST", sim, {"intensity": 250, "zone": "AT"}, None) in fake.calls
-    assert fake.calls.count(("POST", sim, {"intensity": 80, "zone": "NO"}, None)) == 2  # before and after the move
+    assert fake.calls.count(("POST", sim, {"intensity": 80, "zone": "NO"}, None)) == 1  # no second send after the move
+    assert not any(url.endswith("/carbon/queue-allowed") for _, url, _, _ in fake.calls)  # like the CronJob (#7)
+
+
+def test_simulate_without_zone_uses_the_current_zone():
+    fake = FakeServices()
+    fake.zone = "NO"  # llm-large already moved, e.g. in an earlier run of the demo
+    demo, lines = make_demo(fake)
+    assert demo.run() == 0
+    step2, step3 = text(lines).split("Step 2")[1].split("Step 3")
+    assert "RED  (400" in step2 and "zone NO" in step2
+    assert "GREEN  (80" in step3 and "zone NO" in step3
+    assert fake.values == {"NO": 80}
+
+
+def test_zone_switch_with_the_real_controller():
+    """The whole story against the real CarbonController, so the fake above can't drift from it."""
+    clock = FakeClock()
+    controller, _, _ = make_controller(clock=clock, zones=("AT", "NO"), electricitymaps_api_key="")
+    client = TestClient(create_app(controller))
+
+    def request(method, url, body=None, headers=None):
+        if url.startswith("http://localhost:8002"):
+            return {"replicas": 1}
+        resp = client.request(method, url.removeprefix("http://localhost:8001"), json=body)
+        if resp.status_code >= 400:
+            raise ServiceError(resp.text, resp.status_code)
+        return resp.json()
+
+    def one_check(_seconds):  # each wait of the demo = one 5-minute check of the controller
+        clock.advance(FIVE_MIN)
+        controller.check()
+
+    demo, lines = make_demo(request, sleep=one_check)
+    assert demo.run(zones=True) == 0
+    out = text(lines)
+    assert out.count("waiting for the controller's checks") == 2  # NO has to be better at 2 checks in a row
+    after = out.split("Moved to NO")[1]
+    assert "GREEN  (80.0" in after and "zone NO" in after  # NO's level right after the move (#10)
 
 
 def test_zone_switch_gives_up_with_a_hint():

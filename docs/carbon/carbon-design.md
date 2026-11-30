@@ -121,10 +121,12 @@ Decision: [ADR-018](../adr/ADR-018-zone-switch.md)
 
 `scripts/carbon_demo.py` tells the carbon-aware story live, step by step. It waits for Enter after each step and prints one sentence for the audience:
 
-1. **Start:** current level, model tier, whether reports may run, llm-large replicas
+1. **Start:** current level, model tier, whether reports may run, llm-large replicas. Like the Report CronJob, the demo reads "may reports run" from the level in `GET /carbon/status` (only GREEN).
 2. **Dirty grid:** simulates 400 gCO₂/kWh → RED, small model, no reports, llm-large 0 replicas
 3. **Clean grid:** simulates 80 gCO₂/kWh → GREEN, large model, reports allowed, llm-large 1 replica
-4. **Zone switch** (only with `--zones`): AT 250, NO 80 → llm-large moves to NO
+4. **Zone switch** (only with `--zones`): AT 250, NO 80 → llm-large moves to NO after 2 checks in a row, and the level is NO's GREEN right after the move
+
+Steps 2 and 3 send no zone, so the value is set for the zone llm-large is in now. If an earlier run already moved llm-large to NO, the demo simply continues there.
 
 How to run it:
 
