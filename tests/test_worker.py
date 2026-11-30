@@ -1,47 +1,123 @@
+import logging
+from datetime import UTC, datetime
+
 import httpx
+import pytest
+from conftest import FakeGenerator, FakeStore, audit, hours_ago
 
 from fairtag import worker
 from fairtag.config import Settings
+from fairtag.domain import ModelTier
+from fairtag.orchestrator import Orchestrator
 
 
 def _client(handler) -> httpx.Client:
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-def test_queue_allowed_when_controller_says_green():
-    c = _client(lambda req: httpx.Response(200, json={"allowed": True, "reason": "level GREEN"}))
-    assert worker.queue_allowed(Settings(), c) is True
+def _status(level) -> httpx.Client:
+    return _client(lambda req: httpx.Response(200, json={"level": level, "intensity": 100.0}))
 
 
-def test_queue_not_allowed_when_controller_says_red():
-    c = _client(lambda req: httpx.Response(200, json={"allowed": False, "reason": "level RED"}))
-    assert worker.queue_allowed(Settings(), c) is False
+# 14: one call to GET /carbon/status gives both answers
+@pytest.mark.parametrize(
+    ("level", "expected"),
+    [
+        ("GREEN", (True, ModelTier.LARGE)),
+        ("AMBER", (False, ModelTier.SMALL)),
+        ("RED", (False, ModelTier.SMALL)),
+    ],
+)
+def test_carbon_signal_from_level(level, expected):
+    assert worker.carbon_signal(Settings(), _status(level)) == expected
+
+
+def test_carbon_signal_asks_only_carbon_status():
+    paths = []
+
+    def handler(req):
+        paths.append(req.url.path)
+        return httpx.Response(200, json={"level": "GREEN"})
+
+    worker.carbon_signal(Settings(), _client(handler))
+    assert paths == ["/carbon/status"]
 
 
 def test_unreachable_controller_fails_open_to_amber_and_keeps_queue():
     def boom(req):
         raise httpx.ConnectError("down")
 
-    assert worker.queue_allowed(Settings(), _client(boom)) is False
+    assert worker.carbon_signal(Settings(), _client(boom)) == (False, ModelTier.SMALL)
 
 
-def test_server_error_keeps_queue():
+def test_server_error_is_amber():
     c = _client(lambda req: httpx.Response(500))
-    assert worker.queue_allowed(Settings(), c) is False
+    assert worker.carbon_signal(Settings(), c) == (False, ModelTier.SMALL)
 
 
-def test_main_processes_only_when_allowed(monkeypatch):
-    calls = []
-    monkeypatch.setattr(worker, "process_pending_reports", lambda s: calls.append(s) or 3)
-
-    red = _client(lambda req: httpx.Response(200, json={"allowed": False}))
-    assert worker.main(Settings(), red) == 0
-    assert calls == []
-
-    green = _client(lambda req: httpx.Response(200, json={"allowed": True}))
-    assert worker.main(Settings(), green) == 0
-    assert len(calls) == 1
+def test_answer_that_is_not_json_is_amber():
+    c = _client(lambda req: httpx.Response(200, text="<html>proxy error</html>"))
+    assert worker.carbon_signal(Settings(), c) == (False, ModelTier.SMALL)
 
 
-def test_placeholder_processor_returns_zero():
-    assert worker.process_pending_reports(Settings()) == 0
+@pytest.mark.parametrize("answer", [{"level": "PURPLE"}, {"tier": "large"}, ["GREEN"]])
+def test_unexpected_answer_logs_raw_value_and_is_amber(answer, caplog):
+    c = _client(lambda req: httpx.Response(200, json=answer))
+    with caplog.at_level(logging.WARNING, logger="fairtag.worker"):
+        assert worker.carbon_signal(Settings(), c) == (False, ModelTier.SMALL)
+    assert repr(answer) in caplog.text
+
+
+class _FakeOrchestrator:
+    def __init__(self):
+        self.calls = []
+
+    def process_pending_reports(self, queue_allowed, tier):
+        self.calls.append((queue_allowed, tier))
+        return 2
+
+
+# 15: the 24 h rule needs the orchestrator to run in every level, not only GREEN
+def test_main_passes_allowed_and_tier_to_orchestrator():
+    orch = _FakeOrchestrator()
+    assert worker.main(Settings(), _status("GREEN"), orch) == 0
+    assert worker.main(Settings(), _status("RED"), orch) == 0
+    assert orch.calls == [(True, ModelTier.LARGE), (False, ModelTier.SMALL)]
+
+
+def test_main_does_not_close_a_client_it_was_given():
+    client = _status("GREEN")
+    worker.main(Settings(), client, _FakeOrchestrator())
+    assert not client.is_closed
+
+
+def test_main_opens_and_closes_its_own_client(monkeypatch):
+    clients = []
+
+    class _Client(httpx.Client):
+        def __init__(self, **kwargs):
+            super().__init__(transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"level": "GREEN"})))
+            clients.append(self)
+
+    monkeypatch.setattr(worker.httpx, "Client", _Client)
+    orch = _FakeOrchestrator()
+    assert worker.main(Settings(), orchestrator=orch) == 0
+    assert orch.calls == [(True, ModelTier.LARGE)]
+    assert len(clients) == 1 and clients[0].is_closed
+
+
+# 16
+def test_main_without_reports_db_exits_cleanly(caplog):
+    assert worker.build_orchestrator(Settings()) is None
+    with caplog.at_level("INFO", logger="fairtag.worker"):
+        assert worker.main(Settings(), _status("GREEN")) == 0
+    assert "Reports DB" in caplog.text
+
+
+def test_main_runs_real_orchestrator_with_fakes():
+    now = datetime.now(UTC)  # main() uses the real clock
+    store = FakeStore([audit("new", hours_ago(1, now)), audit("oldest", hours_ago(30, now))])
+    gen = FakeGenerator()
+    orch = Orchestrator(Settings(), store, None, None, None, None, gen)
+    assert worker.main(Settings(), _status("RED"), orch) == 0
+    assert gen.calls == [("oldest", ModelTier.SMALL)]
