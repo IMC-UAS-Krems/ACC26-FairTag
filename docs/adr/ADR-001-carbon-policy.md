@@ -23,7 +23,9 @@ We use option 2.
 | AMBER | 150 to 300 | small | running, but not used (1 replica) | added to the queue |
 | RED | above 300 | small | switched off (0 replicas) | added to the queue |
 
-The level only changes if the new value is measured two times in a row, which takes 10 minutes. If there is no carbon value at all, the system uses AMBER. A report waits at most 24 hours in the queue.
+The level only changes if the new value is measured two times in a row, which takes 10 minutes. Every zone counts its own readings, so after llm-large moves to another zone the level is that zone's confirmed level; 
+if the new zone has only one reading at its level, the level stays as it was (ADR-018). If there is no carbon value at all, the system uses AMBER. A report waits at most 24 hours in the queue; 
+this is checked in the orchestrator, not in the Carbon Controller.
 
 The thresholds are based on the Austrian grid in 2025: the average was 169 gCO₂/kWh and the worst daily average was about 348 gCO₂/kWh. All values can be changed in the config.
 
@@ -43,6 +45,7 @@ In AMBER and RED the small model is used, which needs less energy. In RED the la
 
 ## Consequences
 
-- The rules only live in the Carbon Controller. The orchestrator and the Report CronJob only ask it which model to use (`/carbon/tier`) and if the queue may be processed (`/carbon/queue-allowed`).
+- The level rules only live in the Carbon Controller. The orchestrator asks it which model to use (`/carbon/tier`). The Report CronJob asks it once for the level (`/carbon/status`): GREEN means the queue may be processed with the large model.
+- The 24 h rule is checked in the orchestrator (`process_pending_reports()`), not in the Carbon Controller, because only the orchestrator knows how old each report is.
 - The small model may find slightly fewer correct pairs. Our target is an F1 of at least 0.90 instead of 0.95.
 - The SLOs must hold in all three levels. We check this with the SLO test (`docs/carbon/slo-test-report.md`).

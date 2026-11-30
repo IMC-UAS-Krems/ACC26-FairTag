@@ -32,7 +32,9 @@ The Zone Selector in the Carbon Controller checks all zones every 5 minutes. Onl
 | Confirmation | the new zone must be better in 2 checks in a row (10 minutes) | no switch because of short spikes |
 | Cooldown | at most one switch every 15 minutes | no jumping back and forth |
 
-When a switch is needed, the Zone Selector calls the Scaler: `POST /move {"deployment": "llm-large", "zone": "NO"}`. The Carbon Controller itself has no rights in Kubernetes (ADR-008). If the Scaler refuses the move because the previous one is still running, the Zone Selector tries again at the next check.
+When a switch is needed, the Zone Selector calls the Scaler: `POST /move {"deployment": "llm-large", "zone": "NO"}`. The Carbon Controller itself has no rights in Kubernetes (ADR-008). If the Scaler refuses the move because the previous one is still running, the Zone Selector tries again at the next check, and the level stays on the old zone.
+
+In every check the zone is decided first, then the level is decided once, for the zone llm-large is in now. After a move the level is the new zone's confirmed level (2 readings in a row at that level, ADR-001), so a single reading never changes the level. If the new zone has the same level as the old one, the Scaler gets no `/scale` call.
 
 During the switch the old pod keeps answering until the new one is ready (ADR-016). If llm-large is not ready, the orchestrator uses llm-small, which always runs. So the analyst can keep working during the switch.
 
