@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
-from prometheus_client import Counter, Histogram
+from prometheus_client import Counter
 
 from fairtag.config import Settings
 from fairtag.domain import AuditRecord, AuditStatus, ModelTier, Pair
@@ -49,11 +49,6 @@ MAX_REPORT_WAIT = timedelta(hours=24)
 
 # Promised in api-spec.md, proposed in data-ai-design.md; Grafana compares GREEN / RED / cache hits.
 AUDITS = Counter("fairtag_audits_total", "Audits answered by analyse_brand()", ["tier", "cache_hit"])
-EQUITY_SCORE = Histogram(
-    "fairtag_equity_score",
-    "Catalogue equity score of each new audit (100 = perfectly fair)",
-    buckets=(10, 20, 30, 40, 50, 60, 70, 80, 90, 100),  # the score is 0-100
-)
 
 
 class OrchestratorError(Exception):
@@ -146,8 +141,6 @@ class Orchestrator:
         if record is None:
             raise OrchestratorError(f"audit {audit_id!r} was saved but cannot be read back")
         AUDITS.labels(record.model_tier, "false").inc()
-        if score.score is not None:  # None: no comparable pairs in the catalogue
-            EQUITY_SCORE.observe(score.score)
         log.info("audit %s of brand %r saved: %s (tier %s)", audit_id, brand_id, status, record.model_tier)
         return record
 
