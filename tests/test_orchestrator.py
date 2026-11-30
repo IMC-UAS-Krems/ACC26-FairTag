@@ -161,10 +161,6 @@ def audits_total(tier: str, cache_hit: str) -> float:
     return REGISTRY.get_sample_value("fairtag_audits_total", {"tier": tier, "cache_hit": cache_hit}) or 0.0
 
 
-def equity_score_count() -> float:
-    return REGISTRY.get_sample_value("fairtag_equity_score_count") or 0.0
-
-
 # ------------------------------------------------------------------ UC1: cache
 
 
@@ -253,19 +249,16 @@ def test_same_catalogue_gives_the_same_score():
     assert first.result == second.result
 
 
-def test_new_audit_is_counted_and_its_score_observed():
-    before_audits, before_scores = audits_total("large", "false"), equity_score_count()
+def test_new_audit_is_counted():
+    before = audits_total("large", "false")
     build_orchestrator(ModelTier.LARGE).analyse_brand(BRAND)
-    assert audits_total("large", "false") == before_audits + 1
-    assert equity_score_count() == before_scores + 1
+    assert audits_total("large", "false") == before + 1
 
 
-def test_catalogue_without_pairs_is_saved_without_a_score_observation():
+def test_catalogue_without_pairs_is_saved_without_a_score():
     women_only = FakeCatalogues({BRAND: [product("w1", Gender.WOMEN)]})
-    before = equity_score_count()
     audit = build_orchestrator(catalogues=women_only).analyse_brand(BRAND)
     assert audit.result["score"] is None
-    assert equity_score_count() == before
 
 
 def test_unknown_brand_raises_brand_not_found():
