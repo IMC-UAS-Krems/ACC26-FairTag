@@ -6,53 +6,68 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import carbon_demo
 import pytest
-from carbon_demo import Demo, ServiceError, http_json
+from carbon_demo import CLEAN_INTENSITY, DIRTY_INTENSITY, WORSE_INTENSITY, Demo, ServiceError, http_json
 from fastapi.testclient import TestClient
 from test_carbon_controller import FIVE_MIN, FakeClock, make_controller
 
 from fairtag_carbon.app import create_app
 
+CARBON = "http://localhost:8001"
+SIMULATE = f"{CARBON}/carbon/simulate"
+ZONES = ("AT", "NO")
+
 
 class FakeServices:
-    """Behaves like the Carbon Controller + Scaler for the calls the demo makes."""
+    """Behaves like the Carbon Controller + Scaler for the calls the demo makes.
 
-    def __init__(self, zones=("AT", "NO"), scaler=True, move_after=2, carbon=True):
-        self.zones, self.scaler, self.carbon = zones, scaler, carbon
-        self.level, self.intensity, self.zone = "AMBER", 200.0, "AT"
-        self.replicas = 1
-        self.values = {}
-        self.move_after = move_after  # status calls in step 4 until the "checks" move llm-large
-        self.status_calls_after_no = 0
+    Every GET /carbon/status counts as one controller check: when another zone is at least 50 better than
+    the current one for more than `move_after` checks in a row, llm-large moves there (like ADR-018).
+    """
+
+    def __init__(self, zones=("AT",), zone="AT", scaler=True, move_after=1, carbon=True, scaler_status=None):
+        self.zones, self.scaler, self.carbon, self.scaler_status = zones, scaler, carbon, scaler_status
+        self.values = dict.fromkeys(zones, 200.0)  # simulatedIntensity in values.yaml: 200 for every zone
+        self.zone, self.move_after, self.better_checks = zone, move_after, 0
+        self.moves = []
+        self._apply(self.values[zone])
         self.calls = []
 
     def __call__(self, method, url, body=None, headers=None):
         self.calls.append((method, url, body, headers))
         if ":8002" in url:
             if not self.scaler:
-                raise ServiceError(f"{url} is not reachable (connection refused)")
-            assert headers == {"X-Scaler-Token": "dev-token"}
+                raise ServiceError(f"{url!r} is not reachable (connection refused)")
+            if self.scaler_status:
+                raise ServiceError(f"GET {url!r} answered {self.scaler_status}", self.scaler_status)
             return {"deployment": "llm-large", "replicas": self.replicas, "ready_replicas": self.replicas, "zone": None}
         if not self.carbon:
-            raise ServiceError(f"{url} is not reachable (connection refused)")
-        path = url.split(":8001", 1)[1]
+            raise ServiceError(f"{url!r} is not reachable (connection refused)")
+        path = url.removeprefix(CARBON)
         if path == "/carbon/simulate":
             zone = body.get("zone", self.zone)  # no zone -> the zone llm-large is in now (#10)
             if zone not in self.zones:
-                raise ServiceError("POST answered 422: zone must be one of AT", 422)
+                raise ServiceError(f"POST answered 422: zone must be one of {', '.join(self.zones)}", 422)
             self.values[zone] = body["intensity"]
             if zone == self.zone:
                 self._apply(body["intensity"])
             return self.status()
         if path == "/carbon/status":
-            if "NO" in self.values and self.zone != "NO":
-                self.status_calls_after_no += 1
-                if self.status_calls_after_no > self.move_after:
-                    self.zone = "NO"  # like the real controller: the level follows NO's confirmed value at once
-                    self._apply(self.values["NO"])
+            self._check()
             return self.status()
         if path == "/carbon/tier":
             return {"tier": "large" if self.level == "GREEN" else "small"}
         raise AssertionError(path)
+
+    def _check(self):
+        best = min(self.values, key=self.values.get)
+        if self.values[self.zone] - self.values[best] < 50:
+            self.better_checks = 0
+            return
+        self.better_checks += 1
+        if self.better_checks > self.move_after:
+            self.zone, self.better_checks = best, 0
+            self.moves.append(best)
+            self._apply(self.values[best])  # the new zone's level right after the move (#10)
 
     def _apply(self, value):
         self.intensity = value
@@ -71,15 +86,8 @@ def make_demo(fake, **kw):
 
     kw.setdefault("pause", False)
     kw.setdefault("sleep", sleep)
-    demo = Demo(
-        "http://localhost:8001/",
-        "http://localhost:8002",
-        "dev-token",
-        request=fake,
-        out=lines.append,
-        clock=lambda: clock["t"],
-        **kw,
-    )
+    kw.setdefault("scaler_token", "dev-token")
+    demo = Demo(f"{CARBON}/", "http://localhost:8002", request=fake, out=lines.append, clock=lambda: clock["t"], **kw)
     return demo, lines
 
 
@@ -87,7 +95,8 @@ def text(lines):
     return "\n".join(lines)
 
 
-def test_story_without_zones():
+# ------------------------------------------------------------ story
+def test_story_without_zones_shows_red_then_green():
     fake = FakeServices()
     demo, lines = make_demo(fake)
     assert demo.run() == 0
@@ -98,100 +107,152 @@ def test_story_without_zones():
     assert "llm-large:     0 replica(s)" in step2
     assert "GREEN" in step3 and "model tier:    large" in step3 and "reports now:   allowed" in step3
     assert "llm-large:     1 replica(s), 1 ready" in step3
-    assert ("POST", "http://localhost:8001/carbon/simulate", {"intensity": 400}, None) in fake.calls
+    assert ("POST", SIMULATE, {"intensity": DIRTY_INTENSITY}, None) in fake.calls  # no zone without --zones
     assert out.endswith("Demo finished.")
 
 
-def test_pauses_for_enter_between_steps():
+def test_audience_sentences_use_the_simulated_values():
+    demo, lines = make_demo(FakeServices(zones=ZONES), zones=ZONES)
+    assert demo.run() == 0
+    out = text(lines)
+    for value in (DIRTY_INTENSITY, CLEAN_INTENSITY, WORSE_INTENSITY):
+        assert f"({value:.0f} gCO2/kWh)" in out
+
+
+def test_demo_waits_for_enter_between_steps():
     asked = []
     demo, _ = make_demo(FakeServices(), pause=True)
     demo.ask = asked.append
     assert demo.run() == 0
     assert len(asked) == 2  # after step 1 and 2, not after the last step
     asked.clear()
-    assert demo.run(zones=True) == 0
+    demo, _ = make_demo(FakeServices(zones=ZONES), pause=True, zones=ZONES)
+    demo.ask = asked.append
+    assert demo.run() == 0
     assert len(asked) == 3
 
 
-def test_zone_switch_waits_for_the_move():
-    fake = FakeServices(move_after=3)
-    demo, lines = make_demo(fake, poll_s=30)
-    assert demo.run(zones=True) == 0
-    out = text(lines)
-    assert out.count("waiting for the controller's checks") == 3
-    assert "Moved to NO" in out
-    after = out.split("Moved to NO")[1]
-    assert "GREEN  (80" in after and "zone NO" in after
-    sim = "http://localhost:8001/carbon/simulate"
-    assert ("POST", sim, {"intensity": 250, "zone": "AT"}, None) in fake.calls
-    assert fake.calls.count(("POST", sim, {"intensity": 80, "zone": "NO"}, None)) == 1  # no second send after the move
-    assert not any(url.endswith("/carbon/queue-allowed") for _, url, _, _ in fake.calls)  # like the CronJob (#7)
-
-
-def test_simulate_without_zone_uses_the_current_zone():
-    fake = FakeServices()
-    fake.zone = "NO"  # llm-large already moved, e.g. in an earlier run of the demo
+def test_simulate_without_zones_uses_the_current_zone():
+    fake = FakeServices(zones=("NO",), zone="NO")
     demo, lines = make_demo(fake)
     assert demo.run() == 0
     step2, step3 = text(lines).split("Step 2")[1].split("Step 3")
     assert "RED  (400" in step2 and "zone NO" in step2
     assert "GREEN  (80" in step3 and "zone NO" in step3
-    assert fake.values == {"NO": 80}
+
+
+# ------------------------------------------------------------ zones
+def test_dirty_and_clean_steps_set_every_zone_so_nothing_moves_early():
+    # Lucía's blocker: AT=400 while NO kept its start value 200 -> llm-large moved during step 2.
+    fake = FakeServices(zones=ZONES, move_after=0)
+    demo, lines = make_demo(fake, zones=ZONES)
+    demo.ask = lambda _: [fake("GET", f"{CARBON}/carbon/status") for _ in range(3)]  # checks while we talk
+    demo.pause = True
+    assert demo.run() == 0
+    assert "zone NO" not in text(lines).split("Step 4")[0]
+    assert fake.moves == ["NO"]  # only in step 4
+    for value in (DIRTY_INTENSITY, CLEAN_INTENSITY):
+        for zone in ZONES:
+            assert ("POST", SIMULATE, {"intensity": value, "zone": zone}, None) in fake.calls
+
+
+def test_zone_step_waits_until_the_controller_moves_llm_large():
+    fake = FakeServices(zones=ZONES, move_after=3)
+    demo, lines = make_demo(fake, zones=ZONES, poll_s=30)
+    assert demo.run() == 0
+    out = text(lines)
+    assert out.count("waiting for the controller's checks") == 3
+    after = out.split("Moved to NO")[1]
+    assert "GREEN  (80" in after and "zone NO" in after
+    assert ("POST", SIMULATE, {"intensity": WORSE_INTENSITY, "zone": "AT"}, None) in fake.calls
+    assert fake.calls.count(("POST", SIMULATE, {"intensity": CLEAN_INTENSITY, "zone": "NO"}, None)) == 2  # 3, 4
+    assert not any(url.endswith("/carbon/queue-allowed") for _, url, _, _ in fake.calls)  # like the CronJob (#7)
+    assert fake.moves == ["NO"]
+
+
+def test_second_run_when_llm_large_is_already_in_no():
+    # After a rehearsal llm-large stays in NO until the carbon-controller restarts.
+    fake = FakeServices(zones=ZONES, zone="NO")
+    demo, lines = make_demo(fake, zones=ZONES)
+    assert demo.run() == 0
+    out = text(lines)
+    step2, step3 = out.split("Step 2")[1].split("Step 3")
+    assert "RED  (400" in step2 and "zone NO" in step2
+    assert "GREEN  (80" in step3 and "zone NO" in step3
+    step4 = out.split("Step 4")[1]
+    assert "already in NO" in step4 and "restart" in step4 and "Moved to NO" not in step4
+    assert fake.moves == []
+
+
+def test_zone_step_gives_up_with_a_hint_after_the_wait_time():
+    demo, lines = make_demo(FakeServices(zones=ZONES, move_after=999), zones=ZONES, zone_wait_s=60, poll_s=25)
+    assert demo.run() == 1
+    assert "CARBON_POLL_INTERVAL_S" in text(lines)
+
+
+def test_zone_step_stops_with_a_hint_when_zones_are_off():
+    demo, lines = make_demo(FakeServices(zones=("AT",)), zones=ZONES)
+    assert demo.run() == 1
+    assert "zones.enabled=true" in text(lines)
 
 
 def test_zone_switch_with_the_real_controller():
     """The whole story against the real CarbonController, so the fake above can't drift from it."""
     clock = FakeClock()
-    controller, _, _ = make_controller(clock=clock, zones=("AT", "NO"), electricitymaps_api_key="")
+    controller, _, _ = make_controller(
+        clock=clock, zones=ZONES, electricitymaps_api_key="", simulated_intensity=200, zone_cooldown_s=0
+    )
     client = TestClient(create_app(controller))
 
     def request(method, url, body=None, headers=None):
         if url.startswith("http://localhost:8002"):
             return {"replicas": 1}
-        resp = client.request(method, url.removeprefix("http://localhost:8001"), json=body)
+        resp = client.request(method, url.removeprefix(CARBON), json=body)
         if resp.status_code >= 400:
             raise ServiceError(resp.text, resp.status_code)
         return resp.json()
 
-    def one_check(_seconds):  # each wait of the demo = one 5-minute check of the controller
+    def one_check(_seconds=0):  # one 5-minute check of the controller
         clock.advance(FIVE_MIN)
         controller.check()
 
-    demo, lines = make_demo(request, sleep=one_check)
-    assert demo.run(zones=True) == 0
+    def talk(_prompt):  # 30 s poll: a few checks happen while the presenter talks before pressing Enter
+        for _ in range(3):
+            one_check()
+
+    demo, lines = make_demo(request, zones=ZONES, sleep=one_check, pause=True)
+    demo.ask = talk
+    assert demo.run() == 0
     out = text(lines)
+    assert out.split("Step 4")[0].count("zone NO") == 0  # nothing moved before step 4 (Lucía's blocker)
     assert out.count("waiting for the controller's checks") == 2  # NO has to be better at 2 checks in a row
     after = out.split("Moved to NO")[1]
     assert "GREEN  (80.0" in after and "zone NO" in after  # NO's level right after the move (#10)
 
 
-def test_zone_switch_gives_up_with_a_hint():
-    demo, lines = make_demo(FakeServices(move_after=999), zone_wait_s=60, poll_s=25)
-    assert demo.run(zones=True) == 1
-    assert "CARBON_POLL_INTERVAL_S" in text(lines)
-
-
-def test_zones_not_enabled():
-    demo, lines = make_demo(FakeServices(zones=("AT",)))
-    assert demo.run(zones=True) == 1
-    assert "zones.enabled=true" in text(lines)
-
-
-def test_other_simulate_error_is_reported():
-    fake = FakeServices()
-    demo, lines = make_demo(fake)
+# ------------------------------------------------------------ errors
+def test_controller_error_answer_is_not_reported_as_unreachable():
+    fake = FakeServices(zones=ZONES)
+    demo, lines = make_demo(fake, zones=ZONES)
 
     def broken(*args):
-        if args[1].endswith("/carbon/simulate") and args[2].get("zone") == "AT":
+        if args[1] == SIMULATE and args[2].get("intensity") == WORSE_INTENSITY:
             raise ServiceError("POST answered 500: boom", 500)
         return fake(*args)
 
     demo.request = broken
-    assert demo.run(zones=True) == 1
-    assert "boom" in text(lines) and "docker compose up" in text(lines)
+    assert demo.run() == 1
+    out = text(lines)
+    assert "did not give a usable answer" in out and "boom" in out and "did not answer" not in out
 
 
-def test_scaler_not_reachable_shows_hint_once():
+def test_unreachable_controller_stops_the_demo_with_a_hint():
+    demo, lines = make_demo(FakeServices(carbon=False))
+    assert demo.run() == 1
+    assert "did not answer" in text(lines) and "scripts/open_ports.sh" in text(lines)
+
+
+def test_scaler_hint_is_shown_only_once():
     demo, lines = make_demo(FakeServices(scaler=False))
     assert demo.run() == 0
     out = text(lines)
@@ -199,7 +260,14 @@ def test_scaler_not_reachable_shows_hint_once():
     assert out.count("llm-large:     not available") == 3
 
 
-def test_scaler_without_token_and_with_zone():
+@pytest.mark.parametrize("status", [401, 403])
+def test_wrong_scaler_token_gets_its_own_hint(status):
+    demo, lines = make_demo(FakeServices(scaler_status=status), scaler_token="")
+    assert demo.run() == 0
+    assert "--scaler-token" in text(lines) and "dev-token" in text(lines)
+
+
+def test_scaler_answer_shows_the_zone_and_sends_no_empty_token():
     calls = []
 
     def request(method, url, body=None, headers=None):
@@ -211,14 +279,8 @@ def test_scaler_without_token_and_with_zone():
     assert calls == [{}]
 
 
-def test_carbon_not_reachable_gives_hint():
-    demo, lines = make_demo(FakeServices(carbon=False))
-    assert demo.run() == 1
-    assert "did not answer" in text(lines) and "scripts/open_ports.sh" in text(lines)
-
-
 @pytest.mark.parametrize("exc", [KeyboardInterrupt, EOFError])
-def test_stop_with_ctrl_c(exc):
+def test_ctrl_c_stops_the_demo(exc):
     demo, lines = make_demo(FakeServices(), pause=True)
 
     def ask(_):
@@ -229,7 +291,12 @@ def test_stop_with_ctrl_c(exc):
     assert lines[-1].endswith("Demo stopped.")
 
 
-def test_main_uses_flags_and_env(monkeypatch):
+def test_service_error_is_a_runtime_error():
+    assert issubclass(ServiceError, RuntimeError)
+
+
+# ------------------------------------------------------------ command line
+def test_main_reads_urls_from_flags_and_env_vars(monkeypatch):
     monkeypatch.setenv("CARBON_URL", "http://carbon.example:8001")
     seen = []
 
@@ -242,6 +309,42 @@ def test_main_uses_flags_and_env(monkeypatch):
     seen.clear()
     assert carbon_demo.main(["--no-pause", "--carbon-url", "http://x:1/"], request=request) == 1
     assert seen[0] == "http://x:1/carbon/status"
+
+
+@pytest.mark.parametrize(
+    ("argv", "zones"),
+    [([], ()), (["--zones"], ("AT", "NO")), (["--zones", "at, no ,pl"], ("AT", "NO", "PL"))],
+)
+def test_main_reads_the_zone_list(monkeypatch, argv, zones):
+    demos = record_demos(monkeypatch)
+    assert carbon_demo.main(["--no-pause", *argv]) == 0
+    assert demos[0].zones == zones
+
+
+@pytest.mark.parametrize("value", ["AT,PL", "NO"])
+def test_main_refuses_a_zone_list_without_no_and_another_zone(value, capsys):
+    with pytest.raises(SystemExit):
+        carbon_demo.main(["--zones", value])
+    assert "--zones needs NO" in capsys.readouterr().err
+
+
+def test_main_sends_no_scaler_token_by_default(monkeypatch):
+    monkeypatch.delenv("SCALER_TOKEN", raising=False)
+    demos = record_demos(monkeypatch)
+    assert carbon_demo.main(["--no-pause"]) == 0
+    assert demos[0].scaler_token == ""
+
+
+def record_demos(monkeypatch):
+    """Let main() build its Demo, but record it instead of running the story."""
+    demos = []
+
+    def run(self):
+        demos.append(self)
+        return 0
+
+    monkeypatch.setattr(Demo, "run", run)
+    return demos
 
 
 # --- http_json against a small local fake server -------------------------------
@@ -280,20 +383,21 @@ def server():
     srv.server_close()
 
 
-def test_http_json_ok(server):
+def test_http_json_returns_the_json_answer(server):
     assert http_json("GET", f"{server}/ok", headers={"X-Scaler-Token": "t"}) == {"token": "t"}
     assert http_json("POST", f"{server}/post", {"intensity": 80}) == {"echo": {"intensity": 80}}
 
 
-def test_http_json_errors(server):
+def test_http_json_turns_bad_answers_into_service_errors(server):
     with pytest.raises(ServiceError) as err:
         http_json("GET", f"{server}/missing")
     assert err.value.status == 404 and "nope" in str(err.value)
-    with pytest.raises(ServiceError, match="JSON"):
+    with pytest.raises(ServiceError, match="JSON") as err:
         http_json("GET", f"{server}/text")
+    assert err.value.status == 200  # it answered, just not with JSON
 
 
-def test_http_json_not_reachable():
+def test_http_json_reports_an_unreachable_service():
     with pytest.raises(ServiceError, match="not reachable") as err:
         http_json("GET", "http://127.0.0.1:1/x", timeout=1)
     assert err.value.status is None
