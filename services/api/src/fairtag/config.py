@@ -22,6 +22,7 @@ class Settings:
     http_timeout_s: float = 5.0
     material_weights_file: str = ""  # empty = the material_weights.yaml inside the image
     max_reports_per_run: int = 10  # report CronJob: oldest first, the rest waits (30 min job deadline)
+    api_keys: str = ""  # "key:brand,key:brand" from the fairtag-secrets Secret; empty = every audit route is 401
 
 
 def get_settings() -> Settings:

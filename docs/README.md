@@ -195,6 +195,7 @@ kubectl get pods -n fairtag -w
 ```
 
 The first start takes 5–10 minutes because Ollama downloads both models (about 2.5 GB). After that they come from the volume. Keep the Postgres password: put it in a git-ignored `charts/fairtag/values.local.yaml` and use `-f charts/fairtag/values.local.yaml` instead of `--set`.
+The brands' API keys go into the same file (`secrets.apiKeys: "key1:demo-basics,key2:other-brand"`); without them every audit route answers `401`.
 
 **Open the services.** On macOS with minikube's Docker driver, the minikube IP is not reachable from the Mac, so run [`scripts/open_ports.sh`](../scripts/open_ports.sh) (Ctrl+C to stop) and use `localhost`. On Linux the NodePorts work directly.
 
