@@ -13,7 +13,7 @@ skinparam actor {
 
 actor "Analyst" as Analyst
 actor "Report Scheduler" as Scheduler
-actor "Carbon Intensity Service" as CarbonService
+actor "Electricity Maps API" as CarbonService
 actor "Developer" as Developer
 actor "Operator" as Operator
 

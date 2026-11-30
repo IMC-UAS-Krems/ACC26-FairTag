@@ -25,8 +25,8 @@ component "Web Frontend" as FE <<planned>>
 
 package "Audit subsystem" {
   component "FairTag API" as API <<partial>>
-  component "Main Orchestrator" as ORCH <<partial>>
-  component "Report Worker" as WORKER <<partial>>
+  component "Main Orchestrator" as ORCH
+  component "Report Worker" as WORKER
   component "Matching Agent" as MATCH
   component "Score Calculator" as SCORE
   component "Material Weights" as WEIGHTS
@@ -49,7 +49,7 @@ package "Observability" {
   component "Grafana" as GRAF
 }
 
-component "Carbon Intensity Service" as CIS <<external>>
+component "Electricity Maps API" as CIS <<external>>
 component "Kubernetes Control Plane" as K8S <<external>>
 
 ' ---------------------------------------------------------------- interfaces
@@ -92,25 +92,25 @@ API - I_METRICS
 CC - I_METRICS
 SCALER - I_METRICS
 
-' ---------------------------------------------------------------- required (<<use>>)
-FE ..> I_AUDIT : <<use>>
-API ..> I_ORCH : <<use>>
-WORKER ..> I_QUEUE : <<use>>
-WORKER ..> I_POLICY : <<use>>
-ORCH ..> I_POLICY : <<use>>
-ORCH ..> I_CAT : <<use>>
-ORCH ..> I_REP : <<use>>
-ORCH ..> I_MATCH : <<use>>
-ORCH ..> I_SCORE : <<use>>
-ORCH ..> I_RGEN : <<use>>
-SCORE ..> I_WEIGHTS : <<use>>
-MATCH ..> I_INF_L : <<use>>
-MATCH ..> I_INF_S : <<use>>
-CC ..> I_SIGNAL : <<use>>
-CC ..> I_SCALE : <<use>>
-SCALER ..> I_K8S : <<use>>
-PROM ..> I_METRICS : <<use>>
-GRAF ..> I_QUERY : <<use>>
+' ---------------------------------------------------------------- required (socket)
+FE --( I_AUDIT
+API --( I_ORCH
+WORKER --( I_QUEUE
+WORKER --( I_POLICY
+ORCH --( I_POLICY
+ORCH --( I_CAT
+ORCH --( I_REP
+ORCH --( I_MATCH
+ORCH --( I_SCORE
+ORCH --( I_RGEN
+SCORE --( I_WEIGHTS
+MATCH --( I_INF_L
+MATCH --( I_INF_S
+CC --( I_SIGNAL
+CC --( I_SCALE
+SCALER --( I_K8S
+PROM --( I_METRICS
+GRAF --( I_QUERY
 
 ' ---------------------------------------------------------------- notes
 note bottom of STORE
@@ -132,10 +132,11 @@ end note
 legend right
   **Notation (UML 2)**
   component —○ interface : the component **provides** the interface
-  component ..> interface : the component **requires** (uses) it
-  Arrows are dependencies, not data flow.
+  component —( interface : the component **requires** (uses) the interface
+  Lines are dependencies, not data flow.
   ""<<planned>>""  not in the code yet
-  ""<<partial>>""  skeleton in the code, logic still missing
+  ""<<partial>>""  in the code, parts still missing
+  (FairTag API: not wired to the database yet)
   ""<<external>>"" outside the FairTag system
 endlegend
 @enduml

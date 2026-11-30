@@ -8,7 +8,7 @@ Fashion brands often sell near-identical basics (T-shirts, jeans, hoodies) in wo
 
 It is also designed to be **energy-aware**: when the electricity grid is carbon-intensive, FairTag switches to a smaller LLM, returns only the score, and defers the heavy report until the grid is greener.
 
-> Developed and tested on **synthetic catalogues** only (scraping real fashion sites is legally and technically restricted).
+> Developed and tested on **synthetic catalogues** generated from a small real dataset collected by hand (`data/raw/`; scraping real fashion sites is legally and technically restricted).
 
 ---
 
@@ -37,7 +37,7 @@ It is also designed to be **energy-aware**: when the electricity grid is carbon-
 
 The material values are **configuration, not database data**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
 
-The LLM is used **only for matching**. Scoring is plain code, which keeps results explainable and repeatable (ADR: *LLM Matching with Deterministic Scoring*).
+The LLM is used for **matching** and for one short comment per report chart (ADR-021), never for the score. Scoring is plain code, which keeps results explainable and repeatable (ADR: *LLM Matching with Deterministic Scoring*).
 
 ---
 
@@ -58,7 +58,7 @@ The LLM is used **only for matching**. Scoring is plain code, which keeps result
                           PENDING reports│           │   │ Scaler   │────────────┘
                                          │           │   │ (RBAC)   │   Kubernetes API
                               ┌──────────┴─────────┐ │   └──────────┘
-                              │ Report CronJob     │◄┘ queue-allowed?
+                              │ Report CronJob     │◄┘ level?
                               │ (every 5 min)      │
                               └────────────────────┘
         Electricity Maps API / simulator ──► Carbon Controller
@@ -72,7 +72,7 @@ UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs:
 | Component | Responsibility | Owner |
 |---|---|---|
 | **Frontend** (Streamlit) | Login via API key, catalogue selection, score view, report view, pending-report status, carbon banner, past audits | Jessica |
-| **FairTag API / Orchestrator** (FastAPI) | Central decision point: cache lookup → carbon tier → route (full report now or queued) | Lucía (skeleton), team |
+| **FairTag API / Orchestrator** (FastAPI) | Central decision point: cache lookup → carbon tier → route (full report now or queued) | Lucía |
 | **Carbon Controller** | Grid carbon intensity from Electricity Maps (zone AT) or a simulated signal; decides GREEN / AMBER / RED | Jessica |
 | **Scaler (scaling hook)** | The only component allowed to change `llm-large` through the Kubernetes API: scale it (0 ↔ 1, `POST /scale`) and move it to another zone (`POST /move`); called by the Carbon Controller | Lucía |
 | **Matching agent** | "FairTag Matchmaker": LLM agent (via Ollama, large or small model) that pairs women's/men's products in visible steps, with fallbacks; plain Python, no agent framework (`services/api/src/fairtag/matching.py`, [design](data-ai/data-ai-design.md)) | Irena |
@@ -113,13 +113,13 @@ From [`carbon/carbon-design.md`](carbon/carbon-design.md). Signal: carbon intens
 ### For API clients
 | Endpoint | Purpose |
 |---|---|
-| `POST /audits` | Start an audit for a catalogue |
+| `POST /audits` | Audit the brand's catalogue: `200` with the full report, or `202` with the score while the report waits for a greener grid |
 | `GET /audits/{id}` | Fetch score and status (`complete` / `report_pending`) |
-| `GET /audits/{id}/report` | Fetch the full report, served from cache if it exists |
+| `GET /audits/{id}/report` | Fetch the full report (`200`), or how long it has been waiting (`202`); never generated on request |
 | `GET /health` | Liveness/readiness; also returns the deployed version |
 | `GET /metrics` | Prometheus metrics |
 
-`TODO: the /audits routes are planned; draft in [api-spec.md](api/api-spec.md), to be frozen by the team.`
+The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR-022). Details and errors: [api-spec.md](api/api-spec.md). `GET /brands` and `GET /audits` (past audits) are still proposed.
 
 ### Operations (DevOps)
 - **Containerised** with Docker (one image per service in `services/`) and deployed to **Kubernetes (minikube)** with the Helm chart [`charts/fairtag`](../charts/fairtag).
@@ -262,10 +262,11 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 | [ADR-019](adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂ with CodeCarbon plus estimation | Proposed |
 | [ADR-020](adr/ADR-020-frontend-streamlit.md) | Frontend with Streamlit | Proposed |
 | [ADR-021](adr/ADR-021-report-generation.md) | Report generation with Plotly | Proposed |
+| [ADR-022](adr/ADR-022-api-key-auth.md) | One API key per brand for the audit routes | Accepted |
 
 ADR-010, ADR-011 were merged into ADR-009 and ADR-014 into ADR-007 (numbers are not reused).
 
-`TODO: API-key authentication (Lucía), database/storage design (Irena). ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
+`TODO: database/storage design (Irena). ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
 
 ## Diagrams
 PlantUML sources (`.puml`) are the reference. The PNGs of the first four are from Checkpoint 1 and still need to be re-rendered from the current sources (`TODO`).

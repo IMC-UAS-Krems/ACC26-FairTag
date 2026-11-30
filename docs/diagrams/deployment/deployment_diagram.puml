@@ -88,7 +88,7 @@ Chart ..> Cluster : <<deploy>>
 
 ' ---------------------------------------------------------------- communication paths
 Browser -- FrontPod : HTTP «planned»
-Browser -- ApiPod : HTTP + API key «planned»\n(until the frontend exists)
+Browser -- ApiPod : HTTP + API key\n(API clients)
 FrontPod -- ApiPod : HTTP «planned»
 ApiPod -- PgPod : SQL
 WorkerPod -- PgPod : SQL

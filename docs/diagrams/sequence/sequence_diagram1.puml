@@ -16,6 +16,9 @@ database "Audit Data Store\n(PostgreSQL)" as Store
 
 Analyst -> API : analyse brand (API key)
 API -> API : resolve brand from API key
+break missing or unknown API key
+    API --> Analyst : 401 not authorised
+end
 API -> Main : analyse_brand(brand_id)
 
 Main -> Store : catalogue_version(brand_id)
@@ -70,7 +73,9 @@ else no completed audit
 end
 
 note over Main, ReportGen
-  Whether the report text uses an LLM
-  is still open (ADR-021).
+  The report generator adds one short LLM comment
+  per chart, with the same tier (ADR-021).
+  If the full report fails, the audit is saved
+  as report pending and the CronJob retries it.
 end note
 @enduml

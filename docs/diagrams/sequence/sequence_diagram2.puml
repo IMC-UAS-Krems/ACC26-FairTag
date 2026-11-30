@@ -3,35 +3,29 @@ title Process pending reports (UC2)
 autonumber
 skinparam shadowing false
 
-legend top left
-  Flow from PR #7 (not merged yet).
-  On main the worker stops when the queue is not allowed.
-endlegend
-
-participant "Report Worker\n(every 5 min)" as Worker
+participant "Report Worker\n(CronJob, every 5 min)" as Worker
 participant "Carbon Controller" as Carbon
 participant "Main Orchestrator" as Main
 participant "Report Generator" as ReportGen
 database "Audit Data Store\n(PostgreSQL)" as Store
 
-Worker -> Carbon : CarbonPolicy: queue allowed?
-Carbon --> Worker : allowed (yes / no)
-Worker -> Carbon : CarbonPolicy: model tier?
-Carbon --> Worker : tier (large / small)
+Worker -> Carbon : CarbonPolicy: carbon level?
+Carbon --> Worker : level (GREEN / AMBER / RED)
+Worker -> Worker : GREEN: queue allowed, tier large\nAMBER / RED: queue waits, tier small
 note right of Carbon
   Controller unreachable:
-  queue not allowed, tier small.
+  treated as AMBER (fail-open).
 end note
 
 Worker -> Main : process_pending_reports(queue_allowed, tier)
-Main -> Store : list_pending(limit=N)
-Store --> Main : at most N pending reports, oldest first\n(the rest waits for the next run)
+Main -> Store : list_pending()
+Store --> Main : pending reports, oldest first
 
 opt queue not allowed (AMBER / RED)
     Main -> Main : keep only reports waiting 24 h or more,\nuse tier small
 end
 
-loop for each report in the batch
+loop for each report, until the 20 min time budget is used
     Main -> Store : get(audit_id)
     Store --> Main : saved audit (score, pairs, statistics)
     Main -> ReportGen : generate(result, tier)
@@ -40,15 +34,13 @@ loop for each report in the batch
     Store --> Main : status complete
 end
 
-Main -> Main : update_queue_metrics(now)
-Main -> Store : pending_stats(now)
-Store --> Main : pending count, oldest age
-Main -> Main : set gauges fairtag_pending_reports,\nfairtag_oldest_pending_report_age_seconds
 Main --> Worker : number of completed reports
 
 note over Main, Store
   Matching and scoring are not repeated:
   the saved results are reused.
-  A failing report stays pending.
+  A failing report is counted, stays pending
+  and is tried again in the next run.
+  The rest of the queue waits for the next run.
 end note
 @enduml
