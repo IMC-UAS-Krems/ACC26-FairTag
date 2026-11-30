@@ -6,7 +6,7 @@ when the chart is deployed. No manual import is needed.
 | File | Owner | Content |
 |---|---|---|
 | `system-health.json` | Person B | Availability, alerts, API latency/errors, scaling, report queue |
-| `carbon.json` | Person A | Carbon intensity, level, gCO₂e per audit, … |
+| `carbon.json` | Person A | Carbon level and intensity, llm-large zone, switches and replicas, report queue (24 h rule); audits and CO₂ per audit to follow |
 | `ai.json` | Person C | Matching confidence, duration, model used, score distribution |
 
 ## Add or change a dashboard
