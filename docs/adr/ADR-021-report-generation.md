@@ -11,7 +11,7 @@ Besides the score, a brand should get a full report: charts per product type, th
 
 1. **Grafana dashboards as the report.** No extra code, but Grafana is made for system monitoring, not for one report per brand.
 2. **Static images with matplotlib.** Simple and small files, but the charts are not interactive.
-3. **Interactive charts with Plotly, saved as HTML and JSON.** Charts can be explored (zoom, hover) and shown directly in Streamlit.
+3. **Interactive charts with Plotly, saved as JSON.** Charts can be explored (zoom, hover) and shown directly in Streamlit.
 4. **PDF report.** Easy to send, but harder to build and not interactive.
 
 ## Decision
@@ -34,7 +34,7 @@ The report only analyses and explains. It does not suggest new prices (scope of 
 - Stored once and served from the cache afterwards.
 
 **Disadvantages**
-- HTML reports are bigger than static images.
+- Plotly charts saved as JSON are bigger than static images.
 - The format depends on the score/pair JSON from the data and AI part, so we have to agree on it early.
 
 **Sustainability**
