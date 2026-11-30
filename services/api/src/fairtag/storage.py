@@ -259,6 +259,7 @@ class SqlReportStore:
             version=catalogue_version,
             status=AuditStatus.COMPLETE.value,
         )
+        CACHE_LOOKUPS.labels("hit" if rows else "miss").inc()
         return _audit(rows[0]) if rows else None
 
     def save_audit(

@@ -54,7 +54,8 @@ class ReportStore(Protocol):
     def find_complete(self, brand_id: str, catalogue_version: str) -> AuditRecord | None:
         """The newest COMPLETE audit of this exact catalogue version, or None.
 
-        Ignores audits whose report is still pending.
+        Ignores audits whose report is still pending. Also counted in
+        fairtag_cache_lookups_total, so the dashboard works with either lookup.
         """
 
     def save_audit(

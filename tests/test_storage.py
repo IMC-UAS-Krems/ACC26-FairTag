@@ -108,14 +108,15 @@ def test_find_latest_returns_the_newest_pending_audit_on_a_red_grid():
     assert (hit.audit_id, hit.status) == (newest, AuditStatus.REPORT_PENDING)
 
 
-def test_find_latest_counts_hits_and_misses_for_the_dashboard(monkeypatch):
+def test_cache_lookups_count_hits_and_misses_for_the_dashboard(monkeypatch):
     counted = []
     monkeypatch.setattr(storage.CACHE_LOOKUPS, "labels", lambda result: _Counter(counted, result))
     _, reports, _ = build_stores()
     reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)
     assert reports.find_latest("b", "v2") is None
     reports.find_latest("b", "v1")
-    assert counted == ["miss", "hit"]
+    reports.find_complete("b", "v1")  # pending only: a miss for the complete-only lookup
+    assert counted == ["miss", "hit", "miss"]
 
 
 class _Counter:
