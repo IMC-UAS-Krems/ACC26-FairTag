@@ -1,6 +1,7 @@
 @startuml sequence_diagram1
-title Request audit report (UC1)
+title Analyse brand (UC1)
 autonumber
+skinparam shadowing false
 
 actor "Brand analyst" as Analyst
 participant "API\n(FastAPI)" as API
@@ -13,8 +14,11 @@ participant "LLM small\n(Ollama)" as LLMSmall
 participant "Scoring\n(+ material weights config)" as Scoring
 participant "Report generator" as ReportGen
 
-Analyst -> API : POST /audits {brand_id} + API key
+Analyst -> API : POST /audits + API key (the key gives the brand)
 activate API
+break missing or unknown API key
+    API --> Analyst : 401 not authorised
+end
 API -> Main : analyse_brand(brand_id)
 activate Main
 
@@ -25,9 +29,9 @@ DB --> Main : newest complete audit, else newest pending, else None
 
 alt cache hit (ADR-004)
     Main --> API : stored audit
-    API --> Analyst : 200 score + report, or score + "pending" (no LLM call)
+    API --> Analyst : 200 score + report, or 202 score + "pending" (no LLM call)
 else cache miss
-    Main -> Carbon : GET /carbon/tier
+    Main -> Carbon : GET /carbon/status
     Carbon --> Main : tier (large / small) + level
     Main -> DB : load_products(brand_id)
     DB --> Main : products
@@ -61,8 +65,14 @@ else cache miss
     end
     DB --> Main : audit_id
     Main --> API : audit
-    API --> Analyst : 201 score (+ report or "pending")
+    API --> Analyst : 200 score + report, or 202 score + "pending"
 end
+note over Main, ReportGen
+  The report generator adds one short LLM comment
+  per chart, with the same tier (ADR-021).
+  If the full report fails, the audit is saved
+  as report pending and the CronJob retries it.
+end note
 deactivate Main
 deactivate API
 @enduml

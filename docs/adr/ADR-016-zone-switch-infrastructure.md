@@ -1,7 +1,8 @@
 # ADR-016: Infrastructure for moving the large model between zones
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 23.11.2026
+- **Implementation (28.11.2026):** Done: `scripts/minikube_zones.sh`, `zones.enabled` in the chart and `POST /move` in the scaler; the Carbon Controller's Zone Selector uses it. Not yet: a first full run of the zone mode on minikube.
 
 ## Context
 
