@@ -1,7 +1,7 @@
 # ADR-020: Frontend with Streamlit
 
-- **Status:** Proposed
-- **Date:** XX.XX.2026
+- **Status:** Accepted
+- **Date:** 25.11.2026
 
 ## Context
 

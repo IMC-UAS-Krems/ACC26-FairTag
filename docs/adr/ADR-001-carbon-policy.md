@@ -1,7 +1,7 @@
 # ADR-001: Carbon policy with three levels
 
-- **Status:** Proposed
-- **Date:** XX.XX.2026
+- **Status:** Accepted
+- **Date:** 21.11.2026
 
 ## Context
 
