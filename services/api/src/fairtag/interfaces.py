@@ -87,6 +87,12 @@ class ReportStore(Protocol):
     def save_report(self, audit_id: str, report: dict) -> None:
         """Store the full report and set the audit to COMPLETE."""
 
+    def record_failure(self, audit_id: str, error: str) -> AuditStatus:
+        """Count a failed report attempt; after 3 attempts the audit becomes FAILED and leaves the queue.
+
+        Returns the new status (REPORT_PENDING or FAILED).
+        """
+
     def pending_stats(self, now: datetime) -> tuple[int, float]:
         """(number of pending reports, age of the oldest in seconds).
 

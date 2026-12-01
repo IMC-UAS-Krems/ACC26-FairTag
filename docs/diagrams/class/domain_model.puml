@@ -15,6 +15,7 @@ enum ModelTier {
 enum AuditStatus {
   COMPLETE
   REPORT_PENDING
+  FAILED
 }
 
 class Product <<frozen>> {
@@ -94,6 +95,7 @@ interface ReportStore {
   list_pending(limit) : list[AuditRecord]
   list_for_brand(brand_id, limit) : list[AuditRecord]
   save_report(audit_id, report)
+  record_failure(audit_id, error) : AuditStatus
   pending_stats(now) : (int, float)
 }
 
