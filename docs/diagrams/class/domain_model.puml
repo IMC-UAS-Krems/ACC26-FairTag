@@ -1,4 +1,5 @@
 @startuml domain_model
+!pragma layout smetana
 title Domain model of the data and AI part (fairtag.domain, interfaces, scoring, storage)
 hide empty members
 skinparam classAttributeIconSize 0
