@@ -269,7 +269,7 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 | [ADR-016](adr/ADR-016-zone-switch-infrastructure.md) | Infrastructure for moving the large model between zones | Accepted |
 | [ADR-017](adr/ADR-017-carbon-signal-source.md) | Electricity Maps as carbon signal with a simulated signal as fallback | Proposed |
 | [ADR-018](adr/ADR-018-zone-switch.md) | Zone switch – move the large model to the greenest zone | Proposed |
-| [ADR-019](adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂ with CodeCarbon plus estimation | Proposed |
+| [ADR-019](adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂: CodeCarbon in CI, our own estimate in the services | Proposed |
 | [ADR-020](adr/ADR-020-frontend-streamlit.md) | Frontend with Streamlit | Proposed |
 | [ADR-021](adr/ADR-021-report-generation.md) | Report generation with Plotly | Proposed |
 | [ADR-022](adr/ADR-022-api-key-auth.md) | One API key per brand for the audit routes | Accepted |

@@ -45,9 +45,11 @@ S2 and S3 are measured as p95 (95 of 100 requests). S3 is a first guess, we will
 
 ## 3. Measuring CO₂
 
-- CodeCarbon measures energy (kWh) and CO₂ (gCO₂e) for every audit, in the services that use an LLM.
-- We save each measurement together with the level, the model and the zone, and show it in Grafana.
-- CodeCarbon only sees the energy inside its own container. For llm-large running idle (AMBER) and for the short time when two llm-large pods run during a zone switch, we estimate the energy: power multiplied by time.
+- CodeCarbon only runs in CI and measures the test runs. It cannot run inside our services, because it needs an older httpx than the API.
+- For every audit and report we estimate the energy and CO₂ ourselves: energy = power of the model × time, CO₂ = energy × carbon intensity at that moment. The power per model is a setting (rough laptop estimates: small 10 W, large 30 W).
+- The values go to Prometheus (`fairtag_energy_wh_total`, `fairtag_co2_grams_total`, `fairtag_co2_grams_per_run`) and every report also saves its own footprint, marked as "estimated".
+- For llm-large running idle (AMBER) and for the short time when two llm-large pods run during a zone switch, we also estimate the energy: power multiplied by time.
+- Measured values (CodeCarbon in CI) and estimated values are always shown separately.
 - Goal: over a simulated day, FairTag should produce at least 30 % less CO₂ than a version that always uses the large model in Austria and creates every report right away.
 
 Decision: [ADR-019](../adr/ADR-019-carbon-measurement.md)
@@ -158,7 +160,7 @@ python3 scripts/carbon_demo.py --zones \
 | [ADR-002](../adr/ADR-002-model-tiering-and-scaling.md) | Model tiering and scaling of the large model |
 | [ADR-017](../adr/ADR-017-carbon-signal-source.md) | Electricity Maps with a simulated signal as fallback |
 | [ADR-018](../adr/ADR-018-zone-switch.md) | Zone switch: move llm-large to the greenest zone |
-| [ADR-019](../adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂ with CodeCarbon plus estimation |
+| [ADR-019](../adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂: CodeCarbon in CI, our own estimate in the services |
 | [ADR-020](../adr/ADR-020-frontend-streamlit.md) | Frontend with Streamlit |
 | [ADR-021](../adr/ADR-021-report-generation.md) | Report generation with Plotly |
 

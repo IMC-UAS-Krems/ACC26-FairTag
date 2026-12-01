@@ -9,6 +9,7 @@ from fairtag import worker
 from fairtag.config import Settings
 from fairtag.domain import ModelTier
 from fairtag.orchestrator import Orchestrator
+from fairtag.worker import CarbonSignal
 
 
 def _client(handler) -> httpx.Client:
@@ -23,9 +24,9 @@ def _status(level) -> httpx.Client:
 @pytest.mark.parametrize(
     ("level", "expected"),
     [
-        ("GREEN", (True, ModelTier.LARGE)),
-        ("AMBER", (False, ModelTier.SMALL)),
-        ("RED", (False, ModelTier.SMALL)),
+        ("GREEN", CarbonSignal(True, ModelTier.LARGE, 100.0)),
+        ("AMBER", CarbonSignal(False, ModelTier.SMALL, 100.0)),
+        ("RED", CarbonSignal(False, ModelTier.SMALL, 100.0)),
     ],
 )
 def test_carbon_signal_from_level(level, expected):
@@ -47,24 +48,24 @@ def test_unreachable_controller_fails_open_to_amber_and_keeps_queue():
     def boom(req):
         raise httpx.ConnectError("down")
 
-    assert worker.carbon_signal(Settings(), _client(boom)) == (False, ModelTier.SMALL)
+    assert worker.carbon_signal(Settings(), _client(boom)) == CarbonSignal(False, ModelTier.SMALL, None)
 
 
 def test_server_error_is_amber():
     c = _client(lambda req: httpx.Response(500))
-    assert worker.carbon_signal(Settings(), c) == (False, ModelTier.SMALL)
+    assert worker.carbon_signal(Settings(), c) == CarbonSignal(False, ModelTier.SMALL, None)
 
 
 def test_answer_that_is_not_json_is_amber():
     c = _client(lambda req: httpx.Response(200, text="<html>proxy error</html>"))
-    assert worker.carbon_signal(Settings(), c) == (False, ModelTier.SMALL)
+    assert worker.carbon_signal(Settings(), c) == CarbonSignal(False, ModelTier.SMALL, None)
 
 
 @pytest.mark.parametrize("answer", [{"level": "PURPLE"}, {"tier": "large"}, ["GREEN"]])
 def test_unexpected_answer_logs_raw_value_and_is_amber(answer, caplog):
     c = _client(lambda req: httpx.Response(200, json=answer))
     with caplog.at_level(logging.WARNING, logger="fairtag.worker"):
-        assert worker.carbon_signal(Settings(), c) == (False, ModelTier.SMALL)
+        assert worker.carbon_signal(Settings(), c) == CarbonSignal(False, ModelTier.SMALL, None)
     assert repr(answer) in caplog.text
 
 
@@ -72,8 +73,8 @@ class _FakeOrchestrator:
     def __init__(self):
         self.calls = []
 
-    def process_pending_reports(self, queue_allowed, tier):
-        self.calls.append((queue_allowed, tier))
+    def process_pending_reports(self, queue_allowed, tier, intensity):
+        self.calls.append((queue_allowed, tier, intensity))
         return 2
 
 
@@ -82,7 +83,7 @@ def test_main_passes_allowed_and_tier_to_orchestrator():
     orch = _FakeOrchestrator()
     assert worker.main(Settings(), _status("GREEN"), orch) == 0
     assert worker.main(Settings(), _status("RED"), orch) == 0
-    assert orch.calls == [(True, ModelTier.LARGE), (False, ModelTier.SMALL)]
+    assert orch.calls == [(True, ModelTier.LARGE, 100.0), (False, ModelTier.SMALL, 100.0)]
 
 
 def test_main_does_not_close_a_client_it_was_given():
@@ -102,8 +103,22 @@ def test_main_opens_and_closes_its_own_client(monkeypatch):
     monkeypatch.setattr(worker.httpx, "Client", _Client)
     orch = _FakeOrchestrator()
     assert worker.main(Settings(), orchestrator=orch) == 0
-    assert orch.calls == [(True, ModelTier.LARGE)]
+    assert orch.calls == [(True, ModelTier.LARGE, None)]
     assert len(clients) == 1 and clients[0].is_closed
+
+
+# Intensity (ADR-019): read from the same answer, never a second call
+@pytest.mark.parametrize("intensity", [None, "high", -5, True])
+def test_missing_or_bad_intensity_is_none_but_level_still_counts(intensity, caplog):
+    c = _client(lambda req: httpx.Response(200, json={"level": "GREEN", "intensity": intensity}))
+    with caplog.at_level(logging.WARNING, logger="fairtag.worker"):
+        assert worker.carbon_signal(Settings(), c) == CarbonSignal(True, ModelTier.LARGE, None)
+    assert "intensity" in caplog.text
+
+
+def test_integer_intensity_is_accepted():
+    c = _client(lambda req: httpx.Response(200, json={"level": "RED", "intensity": 450}))
+    assert worker.carbon_signal(Settings(), c).intensity == 450.0
 
 
 # 16

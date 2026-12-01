@@ -26,6 +26,10 @@ class Settings:
     # The alert PendingReportTooOld (charts/fairtag/files/prometheus/alert-rules.yml) uses the same 24 h.
     max_report_wait_h: float = 24.0
     api_keys: str = ""  # "key:brand,key:brand" from the fairtag-secrets Secret; empty = every audit route is 401
+    # Power of the laptop while a model works, for our own energy estimate (fairtag.energy, ADR-019).
+    # Rough laptop estimates, not measured values.
+    llm_small_power_w: float = 10.0
+    llm_large_power_w: float = 30.0
 
 
 def get_settings() -> Settings:

@@ -39,7 +39,7 @@ The orchestrator asks the Carbon Controller which model to use (`/carbon/tier`).
 
 **Sustainability**
 
-Less energy per analysis in AMBER and RED, and no idle energy for the large model in RED. We measure the energy per analysis for both models with CodeCarbon. The energy of the idle large model in AMBER is not measured by CodeCarbon, so we estimate it with power × time.
+Less energy per analysis in AMBER and RED, and no idle energy for the large model in RED. We estimate the energy per analysis for both models with power × time (ADR-019), and the energy of the idle large model in AMBER the same way.
 
 ## Consequences
 
