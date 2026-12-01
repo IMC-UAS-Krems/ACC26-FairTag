@@ -14,14 +14,15 @@ Depending on the value the system is in one of three levels:
 | AMBER | 150 to 300 | small | running, but not used (1 replica) | added to the queue |
 | RED | above 300 | small | switched off (0 replicas) | added to the queue |
 
-In GREEN the Report CronJob also works through the queue. Brands that were already audited are always served from the database, in every level.
+In GREEN the Report CronJob also works through the queue. It asks the Carbon Controller once per run (`GET /carbon/status`): GREEN means the queue may run and the large model is used. Brands that were already audited are always served from the database, in every level.
 
 Some extra rules:
 
 - The level only changes if we get the new value 2 times in a row (10 min). Otherwise the system would switch all the time when the value is around 150 or 300.
-- A simulated value (`POST /carbon/simulate`) is used right away, so the demo does not have to wait. Real readings from Electricity Maps still need 2 in a row.
+- A simulated value (`POST /carbon/simulate`) for the zone llm-large is in now changes the level right away, so the demo does not have to wait. Real readings from Electricity Maps still need 2 in a row.
 - If we get no value at all (Electricity Maps down and no simulated value), we use AMBER. That way the system keeps running but uses less energy.
-- A report waits max. 24 hours in the queue. After that it is created with the small model. The Report CronJob checks this, because it knows how old each report is.
+- A report waits max. 24 hours in the queue. After that it is created with the small model, also in AMBER and RED. The orchestrator checks this when the Report CronJob starts it, because it knows how old each report is.
+- One run of the Report CronJob starts new reports for max. 20 minutes. The rest waits for the next run. This is also checked in the orchestrator.
 
 Why 150 and 300? In Austria the average in 2025 was 169 gCO₂/kWh, the hourly values were between about 20 and 424, and the worst daily average was about 348 (Electricity Maps). So GREEN means "better than average" and RED means "really bad". All numbers can be changed in the config.
 
@@ -73,9 +74,9 @@ What other components can ask:
 | Endpoint | Who asks | Example answer |
 |---|---|---|
 | `GET /carbon/tier` | Main Orchestrator | `{"tier": "small"}` |
-| `GET /carbon/status` | Main Orchestrator, frontend | `{"level": "AMBER", "intensity": 210, "zone": "AT", "source": "simulated", "since": "..."}` |
-| `GET /carbon/queue-allowed` | Report CronJob | `{"allowed": false, "reason": "level RED"}` (true only in GREEN, the 24 h rule is checked by the Report CronJob) |
-| `POST /carbon/simulate` | demo, SLO test | set a value by hand, e.g. `{"zone": "NO", "intensity": 80}`. `zone` is optional (default AT), so `{"intensity": 250}` also works |
+| `GET /carbon/status` | Main Orchestrator, Report CronJob, frontend | `{"level": "AMBER", "intensity": 210, "zone": "AT", "source": "simulated", "since": "..."}` |
+| `GET /carbon/queue-allowed` | nobody at the moment (still available) | `{"allowed": false, "reason": "level RED"}` (true only in GREEN) |
+| `POST /carbon/simulate` | demo, SLO test | set a value by hand, e.g. `{"zone": "NO", "intensity": 80}`. `zone` is optional (default: the zone llm-large is in now), so `{"intensity": 250}` also works |
 | `GET /metrics` | Prometheus | carbon intensity, level, llm-large replicas, number of zone switches |
 | `GET /health` | Kubernetes | is the service running |
 
@@ -118,6 +119,38 @@ Example:
 | 10:15 | 120 | 95 | 600 | NO | AT is only 25 worse, so we stay |
 
 Decision: [ADR-018](../adr/ADR-018-zone-switch.md)
+
+## Demo
+
+`scripts/carbon_demo.py` tells the carbon-aware story live, step by step. It waits for Enter after each step and prints one sentence for the audience:
+
+1. **Start:** current level, model tier, whether reports may run, llm-large replicas. Like the Report CronJob, the demo reads "may reports run" from the level in `GET /carbon/status` (only GREEN).
+2. **Dirty grid:** simulates 400 gCO₂/kWh → RED, small model, no reports, llm-large 0 replicas
+3. **Clean grid:** simulates 80 gCO₂/kWh → GREEN, large model, reports allowed, llm-large 1 replica
+4. **Zone switch** (only with `--zones`): AT 250, NO 80 → llm-large moves to NO after 2 checks in a row, and the level is NO's GREEN right after the move
+
+With `--zones`, steps 2 and 3 set the value for every zone. Otherwise a zone that keeps its start value (NO at 200 while AT is at 400) would be better, and llm-large could move before step 4. Without `--zones` (docker compose) the value goes to the current zone.
+
+How to run it:
+
+```bash
+# docker compose (Carbon on localhost:8001, Scaler on localhost:8002, token dev-token)
+docker compose up -d
+python3 scripts/carbon_demo.py --scaler-token dev-token
+
+# minikube: first make the services reachable on localhost (second terminal)
+scripts/open_ports.sh
+python3 scripts/carbon_demo.py --zones \
+  --scaler-token "$(kubectl get secret -n fairtag fairtag-secrets -o jsonpath='{.data.SCALER_TOKEN}' | base64 -d)"
+```
+
+- `--no-pause` runs all steps without waiting (rehearsal). `--carbon-url`, `--scaler-url` and `--scaler-token` (or the env vars `CARBON_URL`, `SCALER_URL`, `SCALER_TOKEN`) change the addresses. There is no default token: a missing or wrong one gets its own hint instead of a silent 401.
+- `--zones` alone means AT and NO. If `scripts/minikube_zones.sh` ran with other zones, pass the same list, e.g. `--zones AT,NO,PL` (NO must be in it).
+- Between the rehearsal and the live run, restart the controller (`kubectl rollout restart -n fairtag deployment/carbon-controller`). Otherwise llm-large is still in NO and step 4 has nothing to show.
+- If the Carbon Controller does not answer, the script stops with a hint. If only the Scaler does not answer, it goes on and shows "not available" for llm-large.
+- `scripts/open_ports.sh` now also forwards the Scaler to `localhost:8002`, so the demo can show the llm-large replicas on minikube.
+- Zone switch: docker compose has no zones, so use `--zones` only on minikube with `zones.enabled=true` (`scripts/minikube_zones.sh`). Leave the Electricity Maps key empty for the demo, otherwise real values replace the simulated ones at each check.
+- For the presentation, set the check interval to 30 s with `--set carbon.pollIntervalS=30` (Helm) or `CARBON_POLL_INTERVAL_S: "30"` in `docker-compose.yml`; the zone switch then shows up after about one minute instead of ten, because the controller only moves llm-large when the other zone is better at 2 checks in a row (one good reading could be a short spike, and restarting the model also costs energy).
 
 ## Decisions (ADRs)
 

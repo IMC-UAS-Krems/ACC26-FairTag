@@ -1,0 +1,38 @@
+# How ingestion reads this brand's file (fairtag.ingestion). Every brand can have its own
+# columns and wording; only this file changes, not the code.
+brand_id: uniqlo-at
+file: uniqlo_at_2026-11-25.csv
+ground_truth: ground_truth.csv
+
+columns:            # Product field: column in the CSV
+  product_id: product_code
+  name: title
+  price: price_eur
+  gender: shop_section
+  materials: fabric_details
+
+genders:            # value in the gender column: women / men
+  Women: women
+  Men: men
+
+# Garments list several parts (body, lining, filling...). The score uses the outer fabric:
+# the first part with one of these labels, or the whole text if it has no labels.
+main_parts: [body, shell, face]
+
+material_aliases:   # Uniqlo wording -> name in material_weights.yaml
+  polyester - recycled fiber: recycled_polyester
+  polyamide - recycled fiber: polyamide
+
+# Product type from the product name: the first category with a matching keyword wins,
+# so "t-shirt" must come before "shirt".
+categories:
+  t-shirt: [t-shirt]
+  jumper: [jumper]
+  hoodie: [hoodie]
+  jeans: [jeans]
+  trousers: [trousers]
+  leggings: [leggings, tights]
+  shirt: [shirt]
+  parka: [parka]
+  coat: [coat]
+  jacket: [jacket]

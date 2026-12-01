@@ -475,8 +475,6 @@ def test_level_follows_the_zone_llm_large_runs_in():
 
 
 def test_level_uses_new_zones_confirmed_level_right_after_the_move():
-    """Found in the live demo: after a move the level kept the old zone's value.
-    NO was GREEN in both readings, so GREEN is confirmed there: used in the same check."""
     controller, em, _, clock = zone_controller()
     em.values.update({"AT": 300, "NO": 85, "PL": 600})  # AT is AMBER, NO is GREEN
     run_checks(controller, clock, 2)  # second check -> move to NO
@@ -541,6 +539,24 @@ def test_only_configured_zones_are_asked():
     em.values.update({"AT": 200, "NO": 200, "PL": 10})
     run_checks(controller, clock, 2)
     assert {r.url.params["zone"] for r in em.requests} == {"AT", "NO"}
+
+
+def test_metrics_show_the_intensity_of_every_zone_at_each_check():
+    controller, em, _, clock = zone_controller()
+    em.values.update({"AT": 180, "NO": 90, "PL": None})  # PL down, no simulated value
+    run_checks(controller, clock, 1)
+    text = client_for(controller).get("/metrics").text
+    assert 'carbon_zone_intensity_gco2_per_kwh{zone="AT"} 180.0' in text
+    assert 'carbon_zone_intensity_gco2_per_kwh{zone="NO"} 90.0' in text
+    assert 'carbon_zone_intensity_gco2_per_kwh{zone="PL"} NaN' in text
+    assert "carbon_intensity_gco2_per_kwh 180.0" in text  # still the zone llm-large is in
+
+
+def test_simulate_shows_the_zone_intensity_right_away():
+    controller, _, _, _ = zone_controller()
+    client = client_for(controller)
+    client.post("/carbon/simulate", json={"zone": "NO", "intensity": 80})
+    assert 'carbon_zone_intensity_gco2_per_kwh{zone="NO"} 80.0' in client.get("/metrics").text
 
 
 def test_no_zone_switch_when_zones_are_off():
