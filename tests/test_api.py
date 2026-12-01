@@ -4,15 +4,20 @@ The orchestrator is a small fake: these tests check auth, status codes and
 JSON only. The real orchestrator logic is tested in test_orchestrator.py.
 """
 
+import logging
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
+from conftest import FakeStore, hours_ago
+from conftest import audit as queued
 from fastapi.testclient import TestClient
 
+from fairtag import api
 from fairtag.api import ApiKeyError, app, get_api_keys, get_orchestrator, parse_api_keys
 from fairtag.config import get_settings
-from fairtag.domain import AuditRecord, AuditStatus, ModelTier
-from fairtag.orchestrator import AuditNotFound, BrandNotFound, ReportView
+from fairtag.domain import AuditRecord, AuditStatus, BrandInfo, ModelTier
+from fairtag.orchestrator import AuditNotFound, BrandNotFound, ReportFailed, ReportView
 from fairtag.scoring import ScoringError
 
 client = TestClient(app)
@@ -39,15 +44,15 @@ def audit(status: AuditStatus = AuditStatus.COMPLETE, brand_id: str = BRAND) -> 
 
 
 class FakeOrchestrator:
-    """Answers with one stored audit, or raises the given error; records the brand it was asked for."""
+    """Answers with one stored audit, or raises the given error; records the brands it was asked for."""
 
     def __init__(self, record: AuditRecord | None = None, error: Exception | None = None):
         self.record = record or audit()
         self.error = error
-        self.brands: list[str] = []
+        self.asked: list[str] = []
 
     def _answer(self, brand_id: str) -> AuditRecord:
-        self.brands.append(brand_id)
+        self.asked.append(brand_id)
         if self.error is not None:
             raise self.error
         return self.record
@@ -58,8 +63,17 @@ class FakeOrchestrator:
     def get_audit(self, audit_id: str, brand_id: str) -> AuditRecord:
         return self._answer(brand_id)
 
+    def brands(self, brand_id: str) -> list[BrandInfo]:
+        self.asked.append(brand_id)
+        return [BrandInfo(brand_id, "v1", 10, datetime(2026, 11, 25, 9, 0, tzinfo=UTC))]
+
+    def list_audits(self, brand_id: str) -> list[AuditRecord]:
+        return [self._answer(brand_id)]
+
     def get_report(self, audit_id: str, brand_id: str) -> ReportView:
         a = self._answer(brand_id)
+        if a.status == AuditStatus.FAILED:
+            raise ReportFailed("the report of audit 'a1' failed several times and is not retried")
         if a.status == AuditStatus.REPORT_PENDING:
             return ReportView(a.audit_id, a.status, waiting_s=5400)
         return ReportView(a.audit_id, a.status, report=a.report)
@@ -103,6 +117,28 @@ def test_metrics_label_audit_routes_by_template_not_by_id(orchestrator):
     assert "some-id-123" not in text and "/no/such/page" not in text
 
 
+def test_metrics_sets_the_report_queue_gauges_from_the_reports_db(monkeypatch):
+    store = FakeStore([queued("q1", created_at=hours_ago(30)), queued("q2", created_at=hours_ago(1))])
+    monkeypatch.setattr(api, "_orchestrator", lambda: SimpleNamespace(reports=store))
+    text = client.get("/metrics").text
+    assert "fairtag_pending_reports 2.0" in text
+    assert store.stats_calls == 1
+
+
+class UnreachableStore(FakeStore):
+    def pending_stats(self, now: datetime) -> tuple[int, float]:
+        raise OSError("connection refused")
+
+
+def test_metrics_still_answer_when_the_reports_db_fails(monkeypatch, caplog):
+    monkeypatch.setattr(api, "_orchestrator", lambda: SimpleNamespace(reports=UnreachableStore([])))
+    with caplog.at_level(logging.ERROR, logger="fairtag.api"):
+        resp = client.get("/metrics")
+    assert resp.status_code == 200
+    assert "fairtag_http_requests_total" in resp.text
+    assert "report-queue metrics not updated" in caplog.text
+
+
 def test_settings_read_from_environment(monkeypatch):
     monkeypatch.setenv("APP_VERSION", "9.9.9")
     monkeypatch.setenv("CARBON_URL", "http://carbon:8000")
@@ -136,16 +172,19 @@ def test_invalid_api_keys_raise_without_showing_the_key(raw):
 @pytest.mark.parametrize(
     "headers", [{}, {"X-API-Key": "wrong"}, {"X-API-Key": "tëst".encode()}], ids=["missing", "unknown", "non-ascii"]
 )
-@pytest.mark.parametrize(("method", "path"), [("post", "/audits"), ("get", "/audits/a1"), ("get", "/audits/a1/report")])
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("get", "/brands"), ("post", "/audits"), ("get", "/audits"), ("get", "/audits/a1"), ("get", "/audits/a1/report")],
+)
 def test_audit_routes_need_a_known_api_key(orchestrator, headers, method, path):
     resp = client.request(method, path, headers=headers)
     assert resp.status_code == 401
-    assert orchestrator.brands == []
+    assert orchestrator.asked == []
 
 
 def test_brand_comes_from_the_api_key(orchestrator):
     client.post("/audits", headers=AUTH)
-    assert orchestrator.brands == [BRAND]
+    assert orchestrator.asked == [BRAND]
 
 
 def test_audit_routes_answer_503_until_the_reports_db_is_connected():
@@ -155,6 +194,38 @@ def test_audit_routes_answer_503_until_the_reports_db_is_connected():
     finally:
         app.dependency_overrides.clear()
     assert resp.status_code == 503
+
+
+# ------------------------------------------------------------------ GET /brands and GET /audits
+
+
+def test_get_brands_answers_the_keys_brand_in_the_frontends_format(orchestrator):
+    resp = client.get("/brands", headers=AUTH)
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {
+            "brand_id": BRAND,
+            "name": BRAND,
+            "product_count": 10,
+            "catalogue_version": "v1",
+            "imported_at": "2026-11-25T09:00:00+00:00",
+        }
+    ]
+
+
+def test_get_audits_answers_short_entries_of_the_keys_brand(orchestrator):
+    resp = client.get("/audits", headers=AUTH)
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {
+            "audit_id": "a1",
+            "created_at": "2026-11-25T16:00:00+00:00",
+            "status": "complete",
+            "score": 82.39,
+            "model_tier": "large",
+        }
+    ]
+    assert orchestrator.asked == [BRAND]
 
 
 # ------------------------------------------------------------------ POST /audits
@@ -176,6 +247,14 @@ def test_post_audit_on_amber_answers_202_with_report_null(orchestrator):
     assert resp.status_code == 202
     assert resp.json()["status"] == "report_pending"
     assert resp.json()["report"] is None
+
+
+def test_post_audit_of_failed_report_answers_200_with_the_score(orchestrator):
+    orchestrator.record = audit(AuditStatus.FAILED)
+    resp = client.post("/audits", headers=AUTH)
+    assert resp.status_code == 200  # not 202: nothing is pending any more
+    assert resp.json()["status"] == "failed"
+    assert resp.json()["result"]["score"] == pytest.approx(82.39)
 
 
 @pytest.mark.parametrize(
@@ -210,6 +289,13 @@ def test_get_report_answers_200_with_the_report(orchestrator):
     resp = client.get("/audits/a1/report", headers=AUTH)
     assert resp.status_code == 200
     assert resp.json() == {"audit_id": "a1", "status": "complete", "report": {"summary": "ok"}}
+
+
+def test_get_report_of_failed_audit_answers_409_with_a_message(orchestrator):
+    orchestrator.record = audit(AuditStatus.FAILED)
+    resp = client.get("/audits/a1/report", headers=AUTH)
+    assert resp.status_code == 409
+    assert "not retried" in resp.json()["detail"]
 
 
 def test_get_report_of_pending_audit_answers_202_with_the_waiting_time(orchestrator):

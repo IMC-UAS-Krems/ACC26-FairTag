@@ -2,9 +2,11 @@
 
 Routes (docs/api/api-spec.md); each one calls one orchestrator method:
 
-    POST /audits               analyse_brand(brand)      200 complete · 202 report pending
+    GET  /brands               brands(brand)             200 the key's brand and its catalogue (or [])
+    POST /audits               analyse_brand(brand)      200 complete or failed · 202 report pending
+    GET  /audits               list_audits(brand)        200 the brand's past audits, newest first
     GET  /audits/{id}          get_audit(id, brand)      200 audit JSON without the full report
-    GET  /audits/{id}/report   get_report(id, brand)     200 full report · 202 still pending
+    GET  /audits/{id}/report   get_report(id, brand)     200 full report · 202 still pending · 409 failed
     GET  /health, /metrics     no key (probes and Prometheus)
 
 Design notes:
@@ -18,6 +20,7 @@ Design notes:
 """
 
 import hmac
+import logging
 import time
 from functools import lru_cache
 from typing import Annotated
@@ -30,10 +33,12 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_
 
 from fairtag.config import get_settings
 from fairtag.domain import AuditStatus
-from fairtag.orchestrator import AuditNotFound, BrandNotFound, Orchestrator
+from fairtag.orchestrator import AuditNotFound, BrandNotFound, Orchestrator, ReportFailed
+from fairtag.reports import update_queue_metrics
 from fairtag.scoring import ScoringError
 from fairtag.worker import build_orchestrator
 
+log = logging.getLogger("fairtag.api")
 settings = get_settings()
 app = FastAPI(title="FairTag API", version=settings.app_version)
 
@@ -132,9 +137,14 @@ def unscorable(request: Request, exc: ScoringError) -> JSONResponse:
     return JSONResponse({"detail": f"catalogue cannot be scored: {exc}"}, status_code=422)
 
 
+@app.exception_handler(ReportFailed)
+def report_failed(request: Request, exc: ReportFailed) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
 def _status_code(status: AuditStatus) -> int:
-    """200 when the full report is there, 202 while it waits for a greener grid."""
-    return 200 if status == AuditStatus.COMPLETE else 202
+    """202 while the report waits for a greener grid; otherwise 200 (FAILED: the score is final, no report)."""
+    return 202 if status == AuditStatus.REPORT_PENDING else 200
 
 
 # ------------------------------------------------------------------ routes
@@ -148,7 +158,45 @@ def health() -> dict:
 
 @app.get("/metrics")
 def metrics() -> Response:
+    """All metrics, plus the report-queue gauges: the report CronJob pod lives too short to be scraped."""
+    orchestrator = _orchestrator()
+    if orchestrator is not None:
+        try:
+            update_queue_metrics(orchestrator.reports)
+        except Exception:  # boundary: a Reports DB hiccup must not fail the whole scrape
+            log.exception("report-queue metrics not updated; the gauges keep their last value")
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.get("/brands")
+def list_brands(brand_id: Brand, orchestrator: Orch) -> list[dict]:
+    """The key's brand (a list, so the format still works with several brands per key)."""
+    # No display name is stored with a catalogue, so the brand id is the name.
+    return [
+        {
+            "brand_id": b.brand_id,
+            "name": b.brand_id,
+            "product_count": b.product_count,
+            "catalogue_version": b.catalogue_version,
+            "imported_at": b.imported_at.isoformat(),
+        }
+        for b in orchestrator.brands(brand_id)
+    ]
+
+
+@app.get("/audits")
+def list_audits(brand_id: Brand, orchestrator: Orch) -> list[dict]:
+    """Short entries for the frontend's past-audits list, newest first."""
+    return [
+        {
+            "audit_id": a.audit_id,
+            "created_at": a.created_at.isoformat(),  # same format as the other routes
+            "status": a.status,
+            "score": a.result.get("score"),
+            "model_tier": a.model_tier,
+        }
+        for a in orchestrator.list_audits(brand_id)
+    ]
 
 
 @app.post("/audits")

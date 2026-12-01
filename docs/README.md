@@ -120,13 +120,15 @@ Report CronJob settings (environment variables; defaults in [`config.py`](../ser
 ### For API clients
 | Endpoint | Purpose |
 |---|---|
+| `GET /brands` | The key's brand and its catalogue (product count, version) |
 | `POST /audits` | Audit the brand's catalogue: `200` with the full report, or `202` with the score while the report waits for a greener grid |
-| `GET /audits/{id}` | Fetch score and status (`complete` / `report_pending`) |
-| `GET /audits/{id}/report` | Fetch the full report (`200`), or how long it has been waiting (`202`); never generated on request |
+| `GET /audits` | The brand's past audits, newest first |
+| `GET /audits/{id}` | Fetch score and status (`complete` / `report_pending` / `failed`) |
+| `GET /audits/{id}/report` | Fetch the full report (`200`), or how long it has been waiting (`202`), or `409` if it failed 3 times; never generated on request |
 | `GET /health` | Liveness/readiness; also returns the deployed version |
 | `GET /metrics` | Prometheus metrics |
 
-The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR-022). Details and errors: [api-spec.md](api/api-spec.md). `GET /brands` and `GET /audits` (past audits) are still proposed.
+The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR-022). Details and errors: [api-spec.md](api/api-spec.md).
 
 ### Operations (DevOps)
 - **Containerised** with Docker (one image per service in `services/`) and deployed to **Kubernetes (minikube)** with the Helm chart [`charts/fairtag`](../charts/fairtag).

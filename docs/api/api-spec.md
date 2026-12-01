@@ -1,6 +1,6 @@
 # FairTag API – draft spec
 
-Status: **implemented** except the routes marked "(proposed)" (30.11.2026) · owner: Lucía
+Status: **implemented** (01.12.2026) · owner: Lucía
 
 The routes the frontend (Jessica) and the demo use. Each route calls one
 method of the orchestrator (`services/api/src/fairtag/orchestrator.py`).
@@ -19,7 +19,8 @@ is the short version to agree on first.
   exactly like an unknown id, so a brand cannot find out which audit ids of
   other brands exist.
 - **Audit JSON** = the format of [`docs/data-ai/sample_audit.json`](../data-ai/sample_audit.json)
-  (Irena). `status` is `complete` or `report_pending` (`AuditStatus` in `domain.py`).
+  (Irena). `status` is `complete`, `report_pending` or `failed` (`AuditStatus` in `domain.py`;
+  `failed`: the report CronJob gave up after 3 attempts, the score is still valid).
   The score is `result.score` (`CatalogueScore.to_dict()`).
 - **Full report:** the API adds a `report` field to the audit JSON
   (`AuditRecord.report` in `domain.py`; the sample does not show it). It is
@@ -32,22 +33,22 @@ is the short version to agree on first.
 
 | Route | Orchestrator | Success | Errors |
 |---|---|---|---|
-| `GET /brands` (proposed) | – (catalogue store) | `200` the key's brand and its catalogue | `401` |
-| `POST /audits` | `analyse_brand(brand_id)` | `200` complete · `202` report pending | `401`, `404` no catalogue for the brand, `422` catalogue cannot be scored |
-| `GET /audits` (proposed) | `list_audits(brand_id)` | `200` the brand's past audits, newest first | `401` |
+| `GET /brands` | `brands(brand_id)` | `200` the key's brand and its catalogue (`[]` before its first import) | `401` |
+| `POST /audits` | `analyse_brand(brand_id)` | `200` complete or failed · `202` report pending | `401`, `404` no catalogue for the brand, `422` catalogue cannot be scored |
+| `GET /audits` | `list_audits(brand_id)` | `200` the brand's past audits, newest first | `401` |
 | `GET /audits/{id}` | `get_audit(id, brand_id)` | `200` audit JSON without the full report | `401`, `404` |
-| `GET /audits/{id}/report` | `get_report(id, brand_id)` | `200` full report · `202` still pending | `401`, `404` |
+| `GET /audits/{id}/report` | `get_report(id, brand_id)` | `200` full report · `202` still pending | `401`, `404`, `409` report failed |
 
 `brand_id` in the orchestrator column is always the brand of the caller's key.
-"(proposed)": not built yet; they need the store methods in open question 1.
 
 ### `GET /brands`
 
 A list (with one entry, since a key has one brand), so the format still works
-if we ever allow several brands per key.
+if we ever allow several brands per key. Empty while the brand has no imported
+catalogue. No display name is stored with a catalogue, so `name` is the brand id.
 
 ```json
-[{"brand_id": "demo-basics", "name": "Demo Basics", "product_count": 10, "catalogue_version": "3f9c…"}]
+[{"brand_id": "demo-basics", "name": "demo-basics", "product_count": 10, "catalogue_version": "3f9c…", "imported_at": "2026-11-29T10:00:00+00:00"}]
 ```
 
 ### `POST /audits`
@@ -79,14 +80,14 @@ used), without the full report.
 - **`200`**: `{"audit_id": "…", "status": "complete", "report": {…}}`
   (report format: Jessica's report generator, ADR-021).
 - **`202`**: `{"audit_id": "…", "status": "report_pending", "waiting_s": 5400}`.
+- **`409`**: the report failed 3 times and is not retried (status `failed`, #21).
+  `{"detail": "…"}`. The score stays valid; the next catalogue import (new
+  version) gets a new audit and a new report. `POST /audits` returns the
+  failed audit from the cache with `200` until then.
 
 ## Open questions
 
-1. **Irena:** `GET /brands` needs the brand name and product count, and
-   `GET /audits` needs a list of a brand's audits. Neither `CatalogueStore` nor
-   `ReportStore` has a method for this yet. Could we add
-   `CatalogueStore.brand_info(brand_id)` and `ReportStore.list_for_brand(brand_id)`?
-2. **Jessica:** is the format inside `report` fixed yet (ADR-021)? And does
+1. **Jessica:** is the format inside `report` fixed yet (ADR-021)? And does
    the frontend need anything that is not in this list?
 
 ## Metrics
