@@ -39,6 +39,11 @@ spec:
                 name: fairtag-config
           env:
             {{- include "fairtag.dbEnv" . | nindent 12 }}
+            - name: API_KEYS # empty = every audit route answers 401
+              valueFrom:
+                secretKeyRef:
+                  name: fairtag-secrets
+                  key: API_KEYS
           {{- include "fairtag.httpProbes" . | nindent 10 }}
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}

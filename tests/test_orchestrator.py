@@ -1,9 +1,9 @@
-"""Orchestrator UC1 (analyse_brand) and UC3 (get_audit / get_report).
+"""Orchestrator UC1 (analyse_brand), UC3 (get_audit / get_report) and UC2's failure recording.
 
 Every collaborator owned by someone else (catalogue store, Carbon Controller,
 matching agent, report store, report generator) is a small in-memory fake.
 The scorer is the real fairtag.scoring.score_catalogue: it is pure.
-UC2 (the report queue) is tested in test_report_queue.py.
+The rest of UC2 (the report queue) is tested in test_report_queue.py, with the fakes in conftest.py.
 """
 
 import logging
@@ -11,11 +11,23 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from conftest import NOW as QUEUE_NOW
+from conftest import FakeGenerator as QueueGenerator
+from conftest import FakeStore as QueueStore
+from conftest import audit as queued
+from conftest import hours_ago
 from prometheus_client import REGISTRY
 
 from fairtag.config import Settings
-from fairtag.domain import AuditRecord, AuditStatus, Gender, MatchResult, ModelTier, Pair, Product
-from fairtag.orchestrator import AuditNotFound, BrandNotFound, Orchestrator, OrchestratorError, ReportView
+from fairtag.domain import AuditRecord, AuditStatus, BrandInfo, Gender, MatchResult, ModelTier, Pair, Product
+from fairtag.orchestrator import (
+    AuditNotFound,
+    BrandNotFound,
+    Orchestrator,
+    OrchestratorError,
+    ReportFailed,
+    ReportView,
+)
 from fairtag.scoring import ScoringError, score_catalogue
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
@@ -55,6 +67,9 @@ class FakeCatalogues:
             raise KeyError(brand_id)
         return self.version
 
+    def brand_info(self, brand_id: str) -> BrandInfo:
+        return BrandInfo(brand_id, self.catalogue_version(brand_id), len(self.products[brand_id]), NOW)
+
 
 class FakeCarbon:
     def __init__(self, tier: ModelTier):
@@ -89,11 +104,10 @@ class FakeStore:
     def __init__(self, audits: tuple[AuditRecord, ...] = ()):
         self.audits = {a.audit_id: a for a in audits}
 
-    def find_complete(self, brand_id: str, catalogue_version: str) -> AuditRecord | None:
-        for a in self.audits.values():
-            if (a.brand_id, a.catalogue_version, a.status) == (brand_id, catalogue_version, AuditStatus.COMPLETE):
-                return a
-        return None
+    def find_latest(self, brand_id: str, catalogue_version: str) -> AuditRecord | None:
+        """Like SqlReportStore: the complete audit first, otherwise the newest one."""
+        same = [a for a in self.audits.values() if (a.brand_id, a.catalogue_version) == (brand_id, catalogue_version)]
+        return max(same, key=lambda a: (a.status == AuditStatus.COMPLETE, a.created_at), default=None)
 
     def save_audit(
         self,
@@ -112,6 +126,10 @@ class FakeStore:
 
     def get(self, audit_id: str) -> AuditRecord | None:
         return self.audits.get(audit_id)
+
+    def list_for_brand(self, brand_id: str, limit: int = 50) -> list[AuditRecord]:
+        mine = [a for a in self.audits.values() if a.brand_id == brand_id]
+        return sorted(mine, key=lambda a: a.created_at, reverse=True)[:limit]
 
 
 class FakeGenerator:
@@ -178,10 +196,12 @@ def test_changed_catalogue_is_audited_again():
     assert audit.catalogue_version == "v2"
 
 
-def test_pending_audit_is_not_a_cache_hit():
-    store = FakeStore((stored("old", status=AuditStatus.REPORT_PENDING),))
-    audit = build_orchestrator(store=store).analyse_brand(BRAND)
-    assert audit.audit_id != "old"
+@pytest.mark.parametrize("status", [AuditStatus.REPORT_PENDING, AuditStatus.FAILED])
+def test_pending_or_failed_audit_is_a_cache_hit_so_the_llm_does_not_run_again(status):
+    store, matcher = FakeStore((stored("old", status=status),)), FakeMatcher()
+    audit = build_orchestrator(store=store, matcher=matcher).analyse_brand(BRAND)
+    assert audit.audit_id == "old"
+    assert matcher.calls == []
 
 
 def test_cache_hit_is_counted_with_the_cached_tier():
@@ -300,6 +320,19 @@ def test_get_audit_hides_unknown_and_foreign_audits(audit_id, brand_id):
         build_orchestrator(store=store).get_audit(audit_id, brand_id)
 
 
+def test_brands_gives_the_callers_catalogue():
+    assert build_orchestrator().brands(BRAND) == [BrandInfo(BRAND, "v1", 2, NOW)]
+
+
+def test_brands_is_empty_while_no_catalogue_is_imported():
+    assert build_orchestrator(catalogues=FakeCatalogues(products={})).brands(BRAND) == []
+
+
+def test_list_audits_shows_only_the_brands_own():
+    store = FakeStore((stored("mine"), stored("theirs", brand_id="someone-else")))
+    assert [a.audit_id for a in build_orchestrator(store=store).list_audits(BRAND)] == ["mine"]
+
+
 def test_get_report_returns_the_stored_report():
     view = build_orchestrator(store=FakeStore((stored("a1"),))).get_report("a1", BRAND, now=NOW)
     assert view == ReportView("a1", AuditStatus.COMPLETE, report={"summary": "cached"})
@@ -310,6 +343,13 @@ def test_get_report_of_pending_audit_says_how_long_it_has_waited():
     view = build_orchestrator(store=store, generator=gen).get_report("a1", BRAND, now=NOW)
     assert view == ReportView("a1", AuditStatus.REPORT_PENDING, waiting_s=5400)
     assert gen.calls == []  # never generated on request
+
+
+def test_get_report_of_failed_audit_raises_report_failed():
+    store, gen = FakeStore((stored("a1", status=AuditStatus.FAILED),)), FakeGenerator()
+    with pytest.raises(ReportFailed, match="not retried"):
+        build_orchestrator(store=store, generator=gen).get_report("a1", BRAND)
+    assert gen.calls == []
 
 
 def test_get_report_of_another_brand_raises_audit_not_found():
@@ -339,3 +379,50 @@ def test_complete_audit_without_report_raises():
 )
 def test_report_view_json_matches_api_spec(view, expected):
     assert view.to_dict() == expected
+
+
+# ------------------------------------------------------------------ UC2: failed reports (#21)
+
+
+class CountingStore(QueueStore):
+    """The queue fake plus record_failure(), like SqlReportStore: FAILED after 3 attempts."""
+
+    def __init__(self, audits: list[AuditRecord], fail_record: bool = False):
+        super().__init__(audits)
+        self.fail_record = fail_record
+        self.failures: list[tuple[str, str]] = []
+
+    def record_failure(self, audit_id: str, error: str) -> AuditStatus:
+        if self.fail_record:
+            raise OSError("connection refused")
+        self.failures.append((audit_id, error))
+        if sum(1 for a, _ in self.failures if a == audit_id) < 3:
+            return AuditStatus.REPORT_PENDING
+        self.audits[audit_id] = replace(self.audits[audit_id], status=AuditStatus.FAILED)
+        return AuditStatus.FAILED
+
+
+def run_queue(store: CountingStore, generator: QueueGenerator) -> int:
+    orchestrator = Orchestrator(Settings(), store, None, None, None, None, generator)
+    return orchestrator.process_pending_reports(queue_allowed=True, tier=ModelTier.LARGE, now=QUEUE_NOW)
+
+
+def test_failed_report_is_recorded_and_leaves_the_queue_after_three_runs():
+    store = CountingStore([queued("broken", hours_ago(30)), queued("ok", hours_ago(1))])
+    generator = QueueGenerator(fail_for={"broken"})
+    for _ in range(3):
+        run_queue(store, generator)
+    assert store.failures == [("broken", "RuntimeError: LLM timeout")] * 3
+    assert store.get("broken").status == AuditStatus.FAILED
+    assert store.pending == set()
+    calls = [a for a, _ in generator.calls]
+    assert calls.count("broken") == 3  # never a 4th time
+
+
+def test_run_goes_on_when_the_failure_cannot_be_recorded(caplog):
+    store = CountingStore([queued("broken", hours_ago(30)), queued("ok", hours_ago(1))], fail_record=True)
+    with caplog.at_level(logging.ERROR, logger="fairtag.orchestrator"):
+        done = run_queue(store, QueueGenerator(fail_for={"broken"}))
+    assert done == 1
+    assert store.pending == {"broken"}
+    assert "failed attempt of report broken not recorded" in caplog.text
