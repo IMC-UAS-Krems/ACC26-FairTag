@@ -14,7 +14,8 @@ Design notes:
   API routes is a change in this file only.
 - The API key is typed in by the user and kept in memory only. It is sent as the
   X-API-Key header; the API takes the brand from the key, never from the request.
-- Every call has a timeout. Carbon Controller not reachable -> AMBER (the agreed
+- Every call has a timeout. Starting an audit gets a longer one (AUDIT_TIMEOUT_S):
+  POST /audits runs the whole matching synchronously. Carbon Controller not reachable -> AMBER (the agreed
   fail-open rule, docs/carbon/carbon-design.md).
 - Answers are checked before use: a missing field raises ApiError, it is never guessed.
 """
@@ -29,7 +30,8 @@ from pathlib import Path
 
 import httpx
 
-TIMEOUT_S = 10.0  # an audit may call the small LLM; longer than this means something is wrong
+TIMEOUT_S = 10.0  # reading data or a report: longer than this means something is wrong
+AUDIT_TIMEOUT_S = 300.0  # POST /audits matches the whole catalogue with an LLM before it answers
 DEFAULT_API_URL = "http://localhost:8000"  # docker-compose ports; Helm sets the env variables
 DEFAULT_CARBON_URL = "http://localhost:8001"
 LEVELS = ("GREEN", "AMBER", "RED")
@@ -119,10 +121,18 @@ class FairTagClient:
 
     demo = False
 
-    def __init__(self, api_url: str, carbon_url: str, api_key: str, client: httpx.Client | None = None):
+    def __init__(
+        self,
+        api_url: str,
+        carbon_url: str,
+        api_key: str,
+        client: httpx.Client | None = None,
+        audit_timeout_s: float = AUDIT_TIMEOUT_S,
+    ):
         self.api_url = api_url.rstrip("/")
         self.carbon_url = carbon_url.rstrip("/")
-        self.http = client or httpx.Client(timeout=TIMEOUT_S)
+        self.http = client or httpx.Client()
+        self.audit_timeout_s = audit_timeout_s
         self._headers = {"X-API-Key": api_key}
 
     def brands(self) -> list[Brand]:
@@ -132,7 +142,7 @@ class FairTagClient:
         return [Brand(r["brand_id"], r["name"], r["product_count"]) for r in rows]
 
     def start_audit(self) -> Audit:
-        return parse_audit(self._call("POST", "/audits")[1])
+        return parse_audit(self._call("POST", "/audits", timeout_s=self.audit_timeout_s)[1])
 
     def check_report(self, audit: Audit) -> Audit:
         """The same audit with the full report, or with how long the report has waited."""
@@ -151,7 +161,7 @@ class FairTagClient:
 
     def carbon_status(self) -> CarbonStatus:
         try:
-            resp = self.http.get(f"{self.carbon_url}/carbon/status")
+            resp = self.http.get(f"{self.carbon_url}/carbon/status", timeout=TIMEOUT_S)
             resp.raise_for_status()
             body = resp.json()
             if body["level"] not in LEVELS:
@@ -160,10 +170,10 @@ class FairTagClient:
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return CarbonStatus(FAIL_OPEN_LEVEL, None, None, UNREACHABLE)
 
-    def _call(self, method: str, path: str) -> tuple[int, object]:
+    def _call(self, method: str, path: str, timeout_s: float = TIMEOUT_S) -> tuple[int, object]:
         """(status code, JSON body) of one API call; errors become the exceptions above."""
         try:
-            resp = self.http.request(method, f"{self.api_url}{path}", headers=self._headers)
+            resp = self.http.request(method, f"{self.api_url}{path}", headers=self._headers, timeout=timeout_s)
             body = resp.json()
         except httpx.HTTPError as exc:
             raise ApiError(f"API not reachable at {self.api_url}: {exc}") from exc
@@ -231,11 +241,15 @@ class DemoClient:
 def build_client(
     api_key: str, argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
 ) -> FairTagClient | DemoClient:
-    """DemoClient with `--demo` or FRONTEND_DEMO=1, else FairTagClient with the URLs from the environment."""
+    """DemoClient with `--demo` or FRONTEND_DEMO=1, else FairTagClient with the URLs and the audit
+    timeout (FRONTEND_AUDIT_TIMEOUT_S, seconds) from the environment."""
     argv = sys.argv[1:] if argv is None else argv
     env = os.environ if env is None else env
     if "--demo" in argv or env.get("FRONTEND_DEMO") == "1":
         return DemoClient()
     return FairTagClient(
-        env.get("FAIRTAG_API_URL", DEFAULT_API_URL), env.get("CARBON_URL", DEFAULT_CARBON_URL), api_key
+        env.get("FAIRTAG_API_URL", DEFAULT_API_URL),
+        env.get("CARBON_URL", DEFAULT_CARBON_URL),
+        api_key,
+        audit_timeout_s=float(env.get("FRONTEND_AUDIT_TIMEOUT_S", AUDIT_TIMEOUT_S)),
     )

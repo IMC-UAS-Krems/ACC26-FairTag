@@ -19,6 +19,11 @@ FAIR_PRICE_NOTE = (
     "The last column is the women's price at which the gap would be 0. "
     "It is a measure of the gap: FairTag analyses prices, it does not suggest prices."
 )
+NO_SCORE_MESSAGE = (
+    "No comparable women's and men's products were found in this catalogue, so there is no score. "
+    "FairTag can only compare products of the same type and quality."
+)
+NUMBER_COLUMNS = ("women's price", "men's price", "gap %")  # short numbers: narrow columns
 FALLBACK_MODEL = "none (fallback)"  # report_generator.FALLBACK_MODEL; a test keeps the two equal
 
 

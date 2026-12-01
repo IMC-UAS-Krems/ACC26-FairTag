@@ -4,6 +4,7 @@ The page gets its backend from `make_backend` in the session state, so the tests
 pass a fake instead of the real API client.
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from fairtag_frontend.api_client import UNREACHABLE, ApiError, AuthError, Carbon
 from fairtag_frontend.views import (
     FAIR_PRICE_COLUMN,
     FALLBACK_MODEL,
+    NO_SCORE_MESSAGE,
     banner,
     comment_author,
     format_waiting,
@@ -102,11 +104,14 @@ def test_comment_author_says_when_no_model_wrote_the_comment():
 
 # ---------------------------------------------------------------- page (AppTest)
 class FakeBackend(DemoClient):
-    """The demo backend, with switches to make single calls fail like the real API can."""
+    """The demo backend, with switches to make single calls fail like the real API can,
+    and to change the audit result (e.g. no score)."""
 
-    def __init__(self, fail: dict[str, Exception] | None = None):
+    def __init__(self, fail: dict[str, Exception] | None = None, result: dict | None = None):
         super().__init__()
         self.fail = fail or {}
+        if result is not None:
+            self.sample = {**self.sample, "result": result}
 
     def _maybe_fail(self, name: str) -> None:
         if name in self.fail:
@@ -211,6 +216,34 @@ def test_check_again_shows_the_report_once_the_grid_is_green():
     at.button(key="check_report").click().run()
     assert len(at.get("plotly_chart")) == 3
     assert at.success[0].value.startswith("Grid GREEN")
+
+
+def test_fair_price_column_shows_fair_price_w_for_every_pair():
+    at = page()
+    at.button(key="start_audit").click().run()
+    shown = table(at, FAIR_PRICE_COLUMN)[FAIR_PRICE_COLUMN].tolist()
+    assert shown == [p["fair_price_w"] for p in SAMPLE_RESULT["pairs"]]
+    assert shown[0] == 33.32  # zip hoodie
+
+
+def test_fair_price_column_fits_in_the_table_without_scrolling():
+    """The column was off-screen to the right in demo mode, so it looked empty."""
+    at = page()
+    at.button(key="start_audit").click().run()
+    pairs_table = next(t for t in at.dataframe if FAIR_PRICE_COLUMN in t.value.columns)
+    config = json.loads(pairs_table.proto.columns)
+    assert config[FAIR_PRICE_COLUMN]["width"] == "medium"
+    assert all(config[c]["width"] == "small" for c in ("product type", "women's price", "men's price", "gap %"))
+
+
+def test_audit_without_a_score_shows_a_clear_message():
+    """score is None when no comparable pairs were found (Lucía's review): no crash."""
+    no_pairs = {**SAMPLE_RESULT, "score": None, "pair_count": 0, "categories": [], "pairs": []}
+    at = page(FakeBackend(result=no_pairs))
+    at.button(key="start_audit").click().run()
+    assert not at.exception
+    assert NO_SCORE_MESSAGE in [w.value for w in at.warning]
+    assert not at.metric
 
 
 def test_pairs_table_uses_the_neutral_fair_price_label():

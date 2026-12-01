@@ -255,11 +255,11 @@
         0.0
        ],
        "y": [
-        "Relaxed Tee Women / Relaxed Tee Men",
-        "Zip Hoodie Women / Zip Hoodie Men",
-        "Slim Jeans Women / Slim Jeans Men",
-        "Straight Jeans Women / Straight Jeans Men",
-        "Essential Crew T-Shirt Women / Essential Crew T-Shirt Men"
+        "Relaxed Tee Women<br>vs Relaxed Tee Men",
+        "Zip Hoodie Women<br>vs Zip Hoodie Men",
+        "Slim Jeans Women<br>vs Slim Jeans Men",
+        "Straight Jeans Women<br>vs Straight Jeans Men",
+        "Essential Crew T-Shirt Women<br>vs Essential Crew T-Shirt Men"
        ],
        "type": "bar"
       }
@@ -274,17 +274,23 @@
         ]
        }
       },
+      "xaxis": {
+       "title": {
+        "text": "gap in %"
+       },
+       "tickangle": 0
+      },
       "yaxis": {
-       "autorange": "reversed"
+       "autorange": "reversed",
+       "automargin": true
+      },
+      "margin": {
+       "l": 260
       },
       "title": {
        "text": "Biggest gaps (> 0 % = women pay more for the same quality)"
       },
-      "xaxis": {
-       "title": {
-        "text": "gap in %"
-       }
-      }
+      "height": 410
      }
     },
     "comment": "Women pay more for the same quality in three pairs, men in one. The biggest gap is a t-shirt pair at 56 %.",
@@ -295,6 +301,9 @@
     "chart": {
      "data": [
       {
+       "marker": {
+        "color": "#1f77b4"
+       },
        "name": "price",
        "x": [
         "hoodie",
@@ -309,6 +318,9 @@
        "type": "bar"
       },
       {
+       "marker": {
+        "color": "#ff7f0e"
+       },
        "name": "material",
        "x": [
         "hoodie",
@@ -323,6 +335,9 @@
        "type": "bar"
       },
       {
+       "marker": {
+        "color": "#9467bd"
+       },
        "name": "both",
        "x": [
         "hoodie",
@@ -337,6 +352,9 @@
        "type": "bar"
       },
       {
+       "marker": {
+        "color": "#b0b0b0"
+       },
        "name": "none",
        "x": [
         "hoodie",

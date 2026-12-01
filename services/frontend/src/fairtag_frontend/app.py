@@ -28,6 +28,12 @@ from fairtag_frontend import views
 from fairtag_frontend.api_client import LEVELS, Audit, AuthError, FrontendError, NotAvailable, build_client
 
 SESSION_KEYS = ("backend", "brands", "audit")  # forgotten on log out
+# Narrow number columns, so the last one ("price at which the gap would be 0") is visible without scrolling.
+PAIR_COLUMNS = {
+    "product type": st.column_config.TextColumn(width="small"),
+    **{name: st.column_config.NumberColumn(width="small", format="%.2f") for name in views.NUMBER_COLUMNS},
+    views.FAIR_PRICE_COLUMN: st.column_config.NumberColumn(width="medium", format="%.2f"),
+}
 
 
 # ------------------------------------------------------------------ sidebar
@@ -79,14 +85,19 @@ def catalogue_part(backend) -> None:
     st.caption("Your API key belongs to one brand, so you only see your own data.")
     if st.button("Start audit", key="start_audit", type="primary"):
         try:
-            st.session_state.audit = backend.start_audit()
+            with st.spinner("Matching women's and men's products. This can take a few minutes."):
+                st.session_state.audit = backend.start_audit()
         except FrontendError as exc:
             st.error(f"The audit failed: {exc}")
 
 
 def result_part(backend, audit: Audit, level: str) -> None:
     st.subheader("Result")
-    st.metric("Overall score (100 = no gap)", f"{audit.result['score']:.2f}")
+    score = audit.result["score"]
+    if score is None:  # no comparable pairs found
+        st.warning(views.NO_SCORE_MESSAGE)
+    else:
+        st.metric("Overall score (100 = no gap)", f"{score:.2f}")
     st.dataframe(views.score_rows(audit.result), hide_index=True)
 
     if audit.report:
@@ -102,7 +113,7 @@ def result_part(backend, audit: Audit, level: str) -> None:
                 st.rerun()
 
     st.subheader("Product pairs")
-    st.dataframe(views.pair_rows(audit.result), hide_index=True)
+    st.dataframe(views.pair_rows(audit.result), hide_index=True, column_config=PAIR_COLUMNS)
     st.caption(views.FAIR_PRICE_NOTE)
 
 

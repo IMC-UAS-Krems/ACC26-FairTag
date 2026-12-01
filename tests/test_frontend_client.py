@@ -11,7 +11,9 @@ import pytest
 from build_demo_report import DEMO_MODEL, build_demo_audit, main
 from fairtag.report_generator import FALLBACK_MODEL as GENERATOR_FALLBACK_MODEL
 from fairtag_frontend.api_client import (
+    AUDIT_TIMEOUT_S,
     DEMO_AUDIT_FILE,
+    TIMEOUT_S,
     UNREACHABLE,
     ApiError,
     AuthError,
@@ -85,6 +87,14 @@ def test_carbon_status_is_asked_without_the_api_key():
     api.carbon_status()
     assert "X-API-Key" not in calls[0].headers
     assert str(calls[0].url) == f"{CARBON}/carbon/status"
+
+
+def test_start_audit_waits_longer_than_the_other_calls():
+    """POST /audits runs the whole matching synchronously (Lucía's review), so it gets its own timeout."""
+    api, calls = client()
+    api.start_audit()
+    api.brands()
+    assert [c.extensions["timeout"]["read"] for c in calls] == [AUDIT_TIMEOUT_S, TIMEOUT_S]
 
 
 def test_unknown_key_raises_auth_error():
@@ -256,9 +266,14 @@ def test_build_client_chooses_demo_mode_from_flag_or_env(argv, env, demo):
     assert isinstance(build_client(KEY, argv=argv, env=env), DemoClient) is demo
 
 
-def test_build_client_reads_the_urls_from_the_environment():
-    api = build_client(KEY, argv=[], env={"FAIRTAG_API_URL": "http://a:1/", "CARBON_URL": "http://c:2"})
-    assert (api.api_url, api.carbon_url) == ("http://a:1", "http://c:2")
+def test_build_client_reads_the_urls_and_the_audit_timeout_from_the_environment():
+    env = {"FAIRTAG_API_URL": "http://a:1/", "CARBON_URL": "http://c:2", "FRONTEND_AUDIT_TIMEOUT_S": "600"}
+    api = build_client(KEY, argv=[], env=env)
+    assert (api.api_url, api.carbon_url, api.audit_timeout_s) == ("http://a:1", "http://c:2", 600.0)
+
+
+def test_build_client_uses_the_default_audit_timeout():
+    assert build_client(KEY, argv=[], env={}).audit_timeout_s == AUDIT_TIMEOUT_S
 
 
 def test_demo_audit_file_is_up_to_date_with_the_report_generator():
