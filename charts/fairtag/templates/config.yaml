@@ -51,3 +51,5 @@ stringData:
   GRAFANA_ADMIN_PASSWORD: {{ include "fairtag.keptSecret" (dict "root" . "key" "GRAFANA_ADMIN_PASSWORD" "value" .Values.monitoring.grafana.adminPassword) | quote }}
   # Optional: empty = Carbon Controller uses simulated values only. Kept on upgrades, never generated.
   ELECTRICITYMAPS_API_KEY: {{ include "fairtag.optionalSecret" (dict "root" . "key" "ELECTRICITYMAPS_API_KEY" "value" .Values.secrets.electricityMapsApiKey) | quote }}
+  # Optional, like the key above: one API key per brand, read by the API only (api-spec.md).
+  API_KEYS: {{ include "fairtag.optionalSecret" (dict "root" . "key" "API_KEYS" "value" .Values.secrets.apiKeys) | quote }}

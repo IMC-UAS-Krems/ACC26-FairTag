@@ -120,13 +120,15 @@ Report CronJob settings (environment variables; defaults in [`config.py`](../ser
 ### For API clients
 | Endpoint | Purpose |
 |---|---|
+| `GET /brands` | The key's brand and its catalogue (product count, version) |
 | `POST /audits` | Audit the brand's catalogue: `200` with the full report, or `202` with the score while the report waits for a greener grid |
-| `GET /audits/{id}` | Fetch score and status (`complete` / `report_pending`) |
-| `GET /audits/{id}/report` | Fetch the full report (`200`), or how long it has been waiting (`202`); never generated on request |
+| `GET /audits` | The brand's past audits, newest first |
+| `GET /audits/{id}` | Fetch score and status (`complete` / `report_pending` / `failed`) |
+| `GET /audits/{id}/report` | Fetch the full report (`200`), or how long it has been waiting (`202`), or `409` if it failed 3 times; never generated on request |
 | `GET /health` | Liveness/readiness; also returns the deployed version |
 | `GET /metrics` | Prometheus metrics |
 
-The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR-022). Details and errors: [api-spec.md](api/api-spec.md). `GET /brands` and `GET /audits` (past audits) are still proposed.
+The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR-022). Details and errors: [api-spec.md](api/api-spec.md).
 
 ### Operations (DevOps)
 - **Containerised** with Docker (one image per service in `services/`) and deployed to **Kubernetes (minikube)** with the Helm chart [`charts/fairtag`](../charts/fairtag).
@@ -202,6 +204,7 @@ kubectl get pods -n fairtag -w
 ```
 
 The first start takes 5–10 minutes because Ollama downloads both models (about 2.5 GB). After that they come from the volume. Keep the Postgres password: put it in a git-ignored `charts/fairtag/values.local.yaml` and use `-f charts/fairtag/values.local.yaml` instead of `--set`.
+The brands' API keys go into the same file (`secrets.apiKeys: "key1:demo-basics,key2:other-brand"`); without them every audit route answers `401`.
 
 **Open the services.** On macOS with minikube's Docker driver, the minikube IP is not reachable from the Mac, so run [`scripts/open_ports.sh`](../scripts/open_ports.sh) (Ctrl+C to stop) and use `localhost`. On Linux the NodePorts work directly.
 
