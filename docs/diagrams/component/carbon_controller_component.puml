@@ -1,60 +1,99 @@
 @startuml carbon_controller_component
-skinparam componentStyle rectangle
+title Carbon Controller – Component diagram (inside view)
+
+skinparam componentStyle uml2
 skinparam shadowing false
-skinparam defaultFontName Helvetica
-skinparam defaultFontSize 14
-skinparam ArrowColor #000000
-skinparam ArrowFontSize 13
-skinparam nodesep 40
-skinparam ranksep 90
+skinparam nodesep 50
+skinparam ranksep 60
 skinparam component {
-  BackgroundColor #F1F1F1
-  BorderColor #555555
+  BackgroundColor White
+  BorderColor #333333
+  BackgroundColor<<external>> #F5F5F5
 }
-skinparam rectangle {
-  BackgroundColor #FFFFFF
-  BorderColor #555555
-  FontStyle bold
-}
-skinparam cloud {
-  BackgroundColor #F1F1F1
-  BorderColor #555555
-}
-left to right direction
-
-component "Main Orchestrator" as orch
-component "Report CronJob" as cron
-component "Prometheus" as prom
-component "Frontend\n(Streamlit)" as fe
-
-rectangle "Carbon Controller" as cc {
-  component "Policy Engine" as pol
-  component "Signal Provider" as sig
-  component "Zone Selector" as zsel
-  component "Metrics Exporter" as met
+skinparam interface {
+  BackgroundColor White
+  BorderColor #333333
 }
 
-cloud "Electricity Maps API" as em
-component "Demo / SLO test" as demo
-component "Scaler" as scal
-component "Kubernetes API" as k8s
+' ---------------------------------------------------------------- consumers
+component "Main Orchestrator" as ORCH
+component "Report CronJob" as CRON
+component "Frontend\n(Streamlit)" as FE
+component "Prometheus" as PROM
+component "Demo / SLO test" as DEMO
 
-orch --> pol : GET /carbon/tier
-pol -[norank]-> orch : Model tier (large / small)
-cron --> pol : GET /carbon/queue-allowed
-pol -[norank]-> cron : Queue allowed (yes / no)
-fe --> pol : GET /carbon/status
-prom --> met : GET /metrics
-pol -[norank]-> met : Level, intensity
+' ---------------------------------------------------------------- Carbon Controller
+component "Carbon Controller" as CC {
+  portin "api" as P_API
+  portin "metrics" as P_MET
+  portout "signal" as P_SIG
+  portout "scaler" as P_SCALE
 
-pol <-- sig : Carbon intensity
-sig -[norank]-> zsel : Carbon intensity\nper zone
+  component "Policy Engine" as POL
+  component "Signal Provider" as SIG
+  component "Zone Selector" as ZSEL
+  component "Metrics Exporter" as MET
+}
 
-sig --> em : Request grid signal\n(per zone)
-em -[norank]-> sig : Carbon intensity
-demo --> sig : POST /carbon/simulate\n(zone, intensity)
+' ---------------------------------------------------------------- providers
+component "Electricity Maps API" as EM <<external>>
+component "Scaler" as SCALER
+component "Kubernetes API" as K8S <<external>>
 
-pol --> scal : POST /scale\n(llm-large 0 / 1)
-zsel --> scal : POST /move\n(llm-large to zone)
-scal --> k8s : Scale / change\nnode selector
+' ---------------------------------------------------------------- interfaces
+interface "CarbonPolicy\ntier()\nstatus()\nqueue_allowed()" as I_POLICY
+interface "CarbonSimulation\nsimulate()" as I_SIM
+interface "Metrics\nmetrics()" as I_METRICS
+interface "CarbonSignal\n(intensity per zone)" as I_SIGNAL
+interface "ModelScaling\nscale()\nmove()" as I_SCALE
+interface "ClusterControl" as I_K8S
+
+' ---------------------------------------------------------------- provided (lollipop)
+I_POLICY -- P_API
+I_SIM -- P_API
+I_METRICS -- P_MET
+I_SIGNAL -- EM
+I_SCALE -- SCALER
+I_K8S -- K8S
+
+' ---------------------------------------------------------------- required (socket)
+ORCH --( I_POLICY : tier(), status()
+CRON --( I_POLICY : status()
+FE --( I_POLICY : status()
+DEMO --( I_SIM : simulate()
+PROM --( I_METRICS : metrics()
+P_SIG --( I_SIGNAL
+P_SCALE --( I_SCALE : scale(), move()
+SCALER --( I_K8S
+
+' ---------------------------------------------------------------- inside: ports to parts (delegation)
+P_API --> POL : tier(), status()
+P_API --> SIG : simulate()
+P_MET --> MET
+SIG --> P_SIG
+POL --> P_SCALE : scale() llm-large to 0 / 1
+ZSEL --> P_SCALE : move() llm-large
+
+' ---------------------------------------------------------------- inside: parts use each other
+POL ..> SIG : <<use>>\nintensity
+ZSEL ..> SIG : <<use>>\nintensity per zone
+MET ..> POL : <<use>>\nlevel, intensity
+
+note right of SCALER
+  The only component allowed to change
+  llm-large: switch it on/off (ModelScaling.scale()),
+  move it to another zone (ModelScaling.move()).
+end note
+
+legend right
+  **Notation (UML 2)**
+  component —○ interface : the component **provides** the interface
+  component —( interface : the component **requires** the interface
+  small square on the border : port of the Carbon Controller
+  arrow from a port to a part : the part does the work behind the port
+  part ..> part : one part uses the other
+  ""<<external>>"" outside the FairTag system
+  CarbonPolicy.queue_allowed() still exists, but no one uses it at the moment.
+  The REST paths behind the operations are in carbon-design.md.
+endlegend
 @enduml

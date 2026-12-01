@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (Checkpoint 1)
 - **Date:** 31.10.2026
+- **Implementation (30.11.2026):** Done in `services/api/src/fairtag/orchestrator.py`: UC1 `analyse_brand()` (cache → tier → matching → scoring → report now or queued, #14), UC2 `process_pending_reports()` for the report CronJob (#7) and UC3 `get_audit()` / `get_report()`. The routes in `api.py` are in review (`feat/api`, ADR-022). Not yet: `build_orchestrator()` is not wired to the database and the report generator, so the audit routes answer `503` until then.
 
 ## Context
 
@@ -42,4 +43,4 @@ The orchestrator is the point that avoids unnecessary work: cached audits never 
 ## Consequences
 
 - If the Carbon Controller is down, the orchestrator treats the level as AMBER (fail-open, small model, report queued).
-- Queued reports are processed by the report CronJob, which asks `GET /carbon/queue-allowed` (sequence diagram 2).
+- Queued reports are processed by the report CronJob: it asks the Carbon Controller once for the level (`GET /carbon/status`) and then calls `process_pending_reports()` (sequence diagram 2).

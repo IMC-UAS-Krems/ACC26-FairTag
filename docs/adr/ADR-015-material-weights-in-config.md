@@ -2,6 +2,7 @@
 
 - **Status:** Accepted (team decision)
 - **Date:** 23.11.2026
+- **Implementation (28.11.2026):** Done. `material_weights.yaml` and `materials.py`, used by the scoring engine (`scoring.py`).
 
 ## Context
 
@@ -26,7 +27,7 @@ We use option 3.
 ## Trade-offs
 
 **Advantages**
-- Every change goes through a pull request, CI tests and a new release (ADR-010), so the version on `/health` tells which weights were used.
+- Every change goes through a pull request, CI tests and a new release (ADR-009), so the version on `/health` tells which weights were used.
 - Scores stay reproducible (N1): the same version always uses the same weights.
 - No database access needed in tests.
 
@@ -40,5 +41,5 @@ No database query per audit for the weights; they are read once at startup.
 
 ## Consequences
 
-- The component diagram and sequence diagram 1 show "Material weights (config file)" instead of the earlier "Material Weights DB" (updated 23.11.2026).
+- The component diagram shows "Material Weights" as a component with the interface `MaterialWeights`, used by the Score Calculator, instead of the earlier "Material Weights DB" (updated 28.11.2026).
 - Changing a weight changes the scores, so cached audits made with old weights should be marked or recomputed. To decide in the cache design (ADR-004).

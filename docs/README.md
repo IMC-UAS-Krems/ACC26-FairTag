@@ -8,7 +8,7 @@ Fashion brands often sell near-identical basics (T-shirts, jeans, hoodies) in wo
 
 It is also designed to be **energy-aware**: when the electricity grid is carbon-intensive, FairTag switches to a smaller LLM, returns only the score, and defers the heavy report until the grid is greener.
 
-> Developed and tested on **synthetic catalogues** only (scraping real fashion sites is legally and technically restricted).
+> Tested on real product data collected by hand from shop websites (Uniqlo, H&M, Bershka), plus synthetic catalogues generated from it (ADR-023).
 
 ---
 
@@ -33,11 +33,11 @@ It is also designed to be **energy-aware**: when the electricity grid is carbon-
 3. **Gap** `G = (Q_w − Q_m) / Q_m × 100%`
 4. **Equity score** `S = max(0, 100 − |G|)`, where 100 means perfectly fair.
 
-*Example* (from the sample data in [`data-ai/sample_audit.json`](data-ai/sample_audit.json)): a women's relaxed tee at €24.99 (60% cotton / 40% polyester, M=4.8, Q=5.21) vs. the men's version at €19.99 (100% cotton, M=6, Q=3.33) gives G=56.27%, so **S=43.73**. The gap would be 0 at a women's price of €15.99. Details: [Data and AI design](data-ai/data-ai-design.md).
+*Example* (synthetic brand `pinkprice` in [`data/synthetic`](../data/synthetic), generated from the real Uniqlo data): the women's PUFFERTECH Jacket costs €59.90 in 50% polyamide / 50% polyester (M = 0.5 × 4 + 0.5 × 3 = 3.5, Q = 17.11); the men's version costs the same €59.90 in 100% polyamide (M = 4, Q = 14.97). Same price, cheaper fabric: G = +14.29%, so **S = 85.71**, and the gap would be 0 at a women's price of €52.41. A pink-tax pair in the same catalogue, a women's PUFFERTECH Parka at €92.90 vs. €69.90 for the men's (both 100% polyamide), gives G = +32.90% and S = 67.10. The whole `pinkprice` catalogue scores **81.56**; the all-fair brand `fairline` scores 100. Details: [Data and AI design](data-ai/data-ai-design.md).
 
 The material values are **configuration, not database data**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
 
-The LLM is used **only for matching**. Scoring is plain code, which keeps results explainable and repeatable (ADR: *LLM Matching with Deterministic Scoring*).
+The LLM **never calculates a number**: it finds the women's/men's pairs and, in the full report, writes short comments on the charts. Scoring is plain code, which keeps results explainable and repeatable (ADR-005, ADR-021).
 
 ---
 
@@ -58,7 +58,7 @@ The LLM is used **only for matching**. Scoring is plain code, which keeps result
                           PENDING reports│           │   │ Scaler   │────────────┘
                                          │           │   │ (RBAC)   │   Kubernetes API
                               ┌──────────┴─────────┐ │   └──────────┘
-                              │ Report CronJob     │◄┘ queue-allowed?
+                              │ Report CronJob     │◄┘ level?
                               │ (every 5 min)      │
                               └────────────────────┘
         Electricity Maps API / simulator ──► Carbon Controller
@@ -72,7 +72,7 @@ UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs:
 | Component | Responsibility | Owner |
 |---|---|---|
 | **Frontend** (Streamlit) | Login via API key, catalogue selection, score view, report view, pending-report status, carbon banner, past audits | Jessica |
-| **FairTag API / Orchestrator** (FastAPI) | Central decision point: cache lookup → carbon tier → route (full report now or queued) | Lucía (skeleton), team |
+| **FairTag API / Orchestrator** (FastAPI) | Central decision point: cache lookup → carbon tier → route (full report now or queued) | Lucía |
 | **Carbon Controller** | Grid carbon intensity from Electricity Maps (zone AT) or a simulated signal; decides GREEN / AMBER / RED | Jessica |
 | **Scaler (scaling hook)** | The only component allowed to change `llm-large` through the Kubernetes API: scale it (0 ↔ 1, `POST /scale`) and move it to another zone (`POST /move`); called by the Carbon Controller | Lucía |
 | **Matching agent** | "FairTag Matchmaker": LLM agent (via Ollama, large or small model) that pairs women's/men's products in visible steps, with fallbacks; plain Python, no agent framework (`services/api/src/fairtag/matching.py`, [design](data-ai/data-ai-design.md)) | Irena |
@@ -120,19 +120,21 @@ Report CronJob settings (environment variables; defaults in [`config.py`](../ser
 ### For API clients
 | Endpoint | Purpose |
 |---|---|
-| `POST /audits` | Start an audit for a catalogue |
-| `GET /audits/{id}` | Fetch score and status (`complete` / `report_pending`) |
-| `GET /audits/{id}/report` | Fetch the full report, served from cache if it exists |
+| `GET /brands` | The key's brand and its catalogue (product count, version) |
+| `POST /audits` | Audit the brand's catalogue: `200` with the full report, or `202` with the score while the report waits for a greener grid |
+| `GET /audits` | The brand's past audits, newest first |
+| `GET /audits/{id}` | Fetch score and status (`complete` / `report_pending` / `failed`) |
+| `GET /audits/{id}/report` | Fetch the full report (`200`), or how long it has been waiting (`202`), or `409` if it failed 3 times; never generated on request |
 | `GET /health` | Liveness/readiness; also returns the deployed version |
 | `GET /metrics` | Prometheus metrics |
 
-`TODO: the /audits routes are planned; align with the OpenAPI spec once the team freezes it.`
+The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR-022). Details and errors: [api-spec.md](api/api-spec.md).
 
 ### Operations (DevOps)
 - **Containerised** with Docker (one image per service in `services/`) and deployed to **Kubernetes (minikube)** with the Helm chart [`charts/fairtag`](../charts/fairtag).
 - **CI/CD with GitHub Actions on a self-hosted runner** (our own machine, as in the course example `9-cicd`, ADR-009). If the runner is off, the repository variable `RUNNER=ubuntu-latest` moves CI, PR title and release to GitHub's machines; CD always runs locally.
   - **CI** ([`ci.yaml`](../.github/workflows/ci.yaml)) runs on every pull request. It checks lint, all tests with a **≥ 90 % coverage gate**, the Helm chart, the alert rules and the Docker builds. [`scripts/ci_local.sh`](../scripts/ci_local.sh) runs the same checks without GitHub.
-  - **PR title** ([`pr-title.yaml`](../.github/workflows/pr-title.yaml)) checks that the pull request title follows Conventional Commits, and re-runs when the title is edited. Commits inside a PR can have any name. Branch protection on `main` requires both "CI passed" and "PR title".
+  - **PR title** ([`pr-title.yaml`](../.github/workflows/pr-title.yaml)) checks that the pull request title follows Conventional Commits, and re-runs when the title is edited. Commits inside a PR can have any name. Branch protection on `main` requires 1 approval from a teammate and both checks, "CI passed" and "PR title".
   - **Release** ([`release.yaml`](../.github/workflows/release.yaml)) runs on merge to `main` (squash merge only). The version comes from the PR title that became the commit on `main` (`fix` → patch, `feat` → minor, breaking → major), and the workflow creates a tag and a GitHub Release.
   - **CD** ([`cd.yaml`](../.github/workflows/cd.yaml)) runs on the self-hosted runner on the minikube laptop. It builds the images with the version tag, runs `helm upgrade --atomic`, then a smoke test with automatic rollback. It reaches the services through `kubectl proxy` ([`scripts/with_proxy.sh`](../scripts/with_proxy.sh)), so it works on macOS too.
   - **Carbon-aware CD:** on a RED grid the deploy is deferred and retried hourly. Heavy jobs (AI evaluation) only run on GREEN. CodeCarbon measures the CO₂ of every CI test run.
@@ -202,6 +204,7 @@ kubectl get pods -n fairtag -w
 ```
 
 The first start takes 5–10 minutes because Ollama downloads both models (about 2.5 GB). After that they come from the volume. Keep the Postgres password: put it in a git-ignored `charts/fairtag/values.local.yaml` and use `-f charts/fairtag/values.local.yaml` instead of `--set`.
+The brands' API keys go into the same file (`secrets.apiKeys: "key1:demo-basics,key2:other-brand"`); without them every audit route answers `401`.
 
 **Open the services.** On macOS with minikube's Docker driver, the minikube IP is not reachable from the Mac, so run [`scripts/open_ports.sh`](../scripts/open_ports.sh) (Ctrl+C to stop) and use `localhost`. On Linux the NodePorts work directly.
 
@@ -242,12 +245,12 @@ scripts/ci_local.sh                                   # all CI checks locally (l
 scripts/ci_local.sh "feat(api): add audit endpoint"   # ... plus the PR title check
 ```
 Or just the Python part: `pip install --only-binary=cryptography -r requirements-dev.txt`, then `ruff check . && ruff format --check . && pytest --cov`.
-**PR titles** follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat: ...`, `fix: ...`, `docs: ...`), because the release version is computed from them; you can fix a title on GitHub and the check re-runs. Commits inside a PR can be named freely. Merge with **"Squash and merge"**, so the title becomes the commit on `main`.
+**PR titles** follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat: ...`, `fix: ...`, `docs: ...`), because the release version is computed from them; you can fix a title on GitHub and the check re-runs. Commits inside a PR can be named freely. Every PR needs **1 approval from a teammate** and the checks "CI passed" and "PR title". Merge with **"Squash and merge"** (the only option), so the title becomes the commit on `main`.
 
 ---
 
 ## Architecture decisions
-One file per decision in [`adr/`](adr/), all in the same format: context, options, decision, trade-offs (including sustainability) and consequences.
+One file per decision in [`adr/`](adr/), all in the same format: context, options, decision, trade-offs (including sustainability) and consequences. ADR-003, ADR-004, ADR-007 to ADR-009, ADR-012, ADR-013, ADR-015 and ADR-016 also have an **Implementation** line saying what is built and what is still missing.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -256,41 +259,42 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 | [ADR-003](adr/ADR-003-central-orchestrator-energy-policy.md) | Central orchestrator with an energy policy | Accepted (Checkpoint 1) |
 | [ADR-004](adr/ADR-004-audit-result-caching.md) | Cache audit results in the database | Accepted (Checkpoint 1) |
 | [ADR-005](adr/ADR-005-llm-matching-deterministic-scoring.md) | LLM for matching, fixed formula for scoring | Accepted (Checkpoint 1) |
-| [ADR-006](adr/ADR-006-preloaded-synthetic-catalogues.md) | Preloaded synthetic catalogues | Accepted (Checkpoint 1) |
-| [ADR-007](adr/ADR-007-containers-kubernetes-helm.md) | Containers on Kubernetes (minikube), deployed with Helm | Proposed |
-| [ADR-008](adr/ADR-008-scaling-hook-least-privilege.md) | Separate scaling hook with least-privilege RBAC | Proposed |
-| [ADR-009](adr/ADR-009-cicd-github-actions.md) | CI/CD with GitHub Actions on a self-hosted runner | Proposed |
-| [ADR-010](adr/ADR-010-semantic-versioning-conventional-commits.md) | Version numbers from Conventional Commits | Proposed |
-| [ADR-011](adr/ADR-011-coverage-gate-branch-protection.md) | 90 % test coverage required to merge into main | Proposed |
-| [ADR-012](adr/ADR-012-carbon-aware-deployment-gate.md) | Carbon-aware gate in the deployment pipeline | Proposed |
-| [ADR-013](adr/ADR-013-monitoring-prometheus-grafana.md) | Monitoring with Prometheus and Grafana, provisioned from the repository | Proposed |
-| [ADR-014](adr/ADR-014-persistent-volumes.md) | Persistent volumes for the database and the model cache | Proposed |
+| [ADR-006](adr/ADR-006-preloaded-synthetic-catalogues.md) | Preloaded synthetic catalogues | Superseded by ADR-023 |
+| [ADR-007](adr/ADR-007-containers-kubernetes-helm.md) | Containers on Kubernetes (minikube), deployed with Helm, state on persistent volumes | Accepted |
+| [ADR-008](adr/ADR-008-scaling-hook-least-privilege.md) | Separate scaling hook with least-privilege RBAC | Accepted |
+| [ADR-009](adr/ADR-009-cicd-github-actions.md) | CI/CD pipeline: GitHub Actions on a self-hosted runner, versions from PR titles, merge gate | Accepted |
+| [ADR-012](adr/ADR-012-carbon-aware-deployment-gate.md) | Carbon-aware gate in the deployment pipeline | Accepted |
+| [ADR-013](adr/ADR-013-monitoring-prometheus-grafana.md) | Monitoring with Prometheus and Grafana, provisioned from the repository | Accepted |
 | [ADR-015](adr/ADR-015-material-weights-in-config.md) | Material weights as configuration, not a database table | Accepted |
-| [ADR-016](adr/ADR-016-zone-switch-infrastructure.md) | Infrastructure for moving the large model between zones | Proposed |
+| [ADR-016](adr/ADR-016-zone-switch-infrastructure.md) | Infrastructure for moving the large model between zones | Accepted |
 | [ADR-017](adr/ADR-017-carbon-signal-source.md) | Electricity Maps as carbon signal with a simulated signal as fallback | Proposed |
 | [ADR-018](adr/ADR-018-zone-switch.md) | Zone switch – move the large model to the greenest zone | Proposed |
-| [ADR-019](adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂ with CodeCarbon plus estimation | Proposed |
+| [ADR-019](adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂: CodeCarbon in CI, our own estimate in the services | Proposed |
 | [ADR-020](adr/ADR-020-frontend-streamlit.md) | Frontend with Streamlit | Proposed |
 | [ADR-021](adr/ADR-021-report-generation.md) | Report generation with Plotly | Proposed |
+| [ADR-022](adr/ADR-022-api-key-auth.md) | One API key per brand for the audit routes | Accepted |
+| [ADR-023](adr/ADR-023-collected-product-data.md) | Hand-collected product data, synthetic catalogues generated from it | Accepted |
+| [ADR-024](adr/ADR-024-one-database.md) | One PostgreSQL database for catalogues, audits and reports | Accepted |
 
-`TODO: API-key authentication (Lucía), database/storage design (Irena). ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
+ADR-010, ADR-011 were merged into ADR-009 and ADR-014 into ADR-007 (numbers are not reused).
+
+`TODO: ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
 
 ## Diagrams
-PlantUML sources (`.puml`) are the reference. The PNGs of the first four are from Checkpoint 1 and still need to be re-rendered after the 23.11.2026 update (`TODO`).
+PlantUML sources (`.puml`) are the reference. The PNGs of the first four are from Checkpoint 1 and still need to be re-rendered from the current sources (`TODO`).
 
 | Diagram | Source | Image |
 |---|---|---|
 | Component diagram | [component_diagram.puml](diagrams/component/component_diagram.puml) | [PNG](diagrams/component/component_diagram.png) (outdated) |
 | Use case diagram | [use_case_diagram.puml](diagrams/use%20case/use_case_diagram.puml) | [PNG](diagrams/use%20case/use_case_diagram.png) (outdated) |
-| Sequence: request audit report | [sequence_diagram1.puml](diagrams/sequence/sequence_diagram1.puml) | [PNG](diagrams/sequence/sequence_diagram1.png) (outdated) |
-| Sequence: process queued reports | [sequence_diagram2.puml](diagrams/sequence/sequence_diagram2.puml) | [PNG](diagrams/sequence/sequence_diagram2.png) (outdated) |
+| Sequence: analyse brand (UC1) | [sequence_diagram1.puml](diagrams/sequence/sequence_diagram1.puml) | [PNG](diagrams/sequence/sequence_diagram1.png) (outdated) |
+| Sequence: process pending reports (UC2) | [sequence_diagram2.puml](diagrams/sequence/sequence_diagram2.puml) | [PNG](diagrams/sequence/sequence_diagram2.png) (outdated) |
 | Deployment diagram | [deployment_diagram.puml](diagrams/deployment/deployment_diagram.puml) | `TODO` |
 | Sequence: deploy new version | [sequence_deploy_new_version.puml](diagrams/sequence/sequence_deploy_new_version.puml) | `TODO` |
 | Sequence: monitoring alert | [sequence_monitoring_alert.puml](diagrams/sequence/sequence_monitoring_alert.puml) | `TODO` |
+| Sequence: retrieve cached report | [sequence_retrieve_cached_report.puml](diagrams/sequence/sequence_retrieve_cached_report.puml) | `TODO` |
+| Class: domain model (data and AI) | [domain_model.puml](diagrams/class/domain_model.puml) | `TODO` |
 
-## Status
-- [x] Checkpoint 1 – Architecture (31 Oct 2026)
-- [ ] Checkpoint 2 – Implementation, Kubernetes deployment, CI/CD, monitoring, carbon-aware scaling
 
 ## Repository structure
 ```
@@ -365,7 +369,7 @@ docker-compose.yml    local development setup
 - Publish a sample JSON of a score and pair list early, so A can build the report and frontend against it
 - Replace the README scoring example with a real one from the synthetic data
 - ADRs: data generation, LLM matching with deterministic scoring, storage; review ADR-005 and ADR-006 from Checkpoint 1
-- Diagrams: domain-model class diagram; sequences "Request audit report" and "Retrieve cached report"; re-render the outdated PNG of sequence diagram 1
+- Diagrams: domain-model class diagram; sequences "Request audit report" and "Retrieve cached report" (one database); re-render the PNGs
 - Own tests
 
 ### Shared

@@ -5,7 +5,9 @@ in the order of the sequence diagrams in docs/diagrams/sequence/.
 
 UC1 analyse_brand() (sequence_diagram1, "Analyse brand"):
 
-    1. cache       catalogue version -> completed audit of that version? return it (ADR-004, N5)
+    1. cache       catalogue version -> stored audit of that version? return it (ADR-004, N5):
+                   the complete one, else the newest pending or failed one, so a red grid
+                   never runs the LLM twice for the same catalogue
     2. tier        ask the Carbon Controller: large (GREEN) or small (AMBER / RED)
     3. match       load the products, find women's/men's pairs with that tier (ADR-005)
     4. score       fixed formula, same pairs -> same score (N1)
@@ -15,7 +17,7 @@ UC1 analyse_brand() (sequence_diagram1, "Analyse brand"):
 UC2 process_pending_reports() (sequence_diagram2, "Process pending reports"):
 called by the report CronJob (fairtag.worker); 24 h rule from carbon-design.md, 20 min time budget.
 
-UC3 get_audit() / get_report(): read stored audits only, never run an LLM.
+UC3 get_audit() / get_report() / list_audits() / brands(): read stored data only, never run an LLM.
 
 Design notes:
   - Dependencies are passed in (constructor), not created here: each one is
@@ -38,7 +40,8 @@ from typing import Protocol
 from prometheus_client import Counter
 
 from fairtag.config import Settings
-from fairtag.domain import AuditRecord, AuditStatus, ModelTier, Pair
+from fairtag.domain import AuditRecord, AuditStatus, BrandInfo, ModelTier, Pair
+from fairtag.energy import measure
 from fairtag.interfaces import CatalogueStore, Matcher, ReportStore
 from fairtag.reports import REPORT_FAILURES, ReportGenerator
 from fairtag.scoring import CatalogueScore
@@ -59,6 +62,10 @@ class AuditNotFound(OrchestratorError, LookupError):
 
 class BrandNotFound(OrchestratorError, LookupError):
     """The brand has no catalogue (the API answers 404)."""
+
+
+class ReportFailed(OrchestratorError):
+    """The report failed too often and is not retried (status FAILED, the API answers 409)."""
 
 
 class CarbonPolicy(Protocol):
@@ -112,12 +119,14 @@ class Orchestrator:
     def analyse_brand(self, brand_id: str) -> AuditRecord:
         """Audit a brand's current catalogue; status COMPLETE (with report) or REPORT_PENDING.
 
+        A cached audit can also be FAILED: its score is valid, only the report is missing.
+
         Raises BrandNotFound for a brand without a catalogue, and
         fairtag.scoring.ScoringError when a product cannot be scored (bad data).
         """
         # 1. Cache: an unchanged catalogue is never audited twice, so no LLM call at all.
         version = self._catalogue(self.catalogues.catalogue_version, brand_id)
-        cached = self.reports.find_complete(brand_id, version)
+        cached = self.reports.find_latest(brand_id, version)
         if cached is not None:
             AUDITS.labels(cached.model_tier, "true").inc()
             log.info("audit %s of brand %r served from cache", cached.audit_id, brand_id)
@@ -163,13 +172,15 @@ class Orchestrator:
         self,
         queue_allowed: bool,
         tier: ModelTier,
+        intensity: float | None = None,
         now: datetime | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> int:
         """Generate the queued full reports (sequence diagram 2).
 
-        Called by the report CronJob (fairtag.worker) on every run. queue_allowed
-        and tier both come from one GET /carbon/status (GREEN = allowed + large).
+        Called by the report CronJob (fairtag.worker) on every run. queue_allowed,
+        tier and intensity (gCO2/kWh, None if unknown) all come from one
+        GET /carbon/status (GREEN = allowed + large).
         24 h rule (carbon-design.md, settings.max_report_wait_h):
           - allowed (GREEN): all PENDING reports, with the controller's tier
           - not allowed: only reports that waited 24 h or more, with "small"
@@ -178,8 +189,12 @@ class Orchestrator:
         `now` is the time for the 24 h rule, `clock` measures the budget (both
         can be replaced in the tests).
         A failing report is logged, counted in fairtag_report_failures_total and
-        stays report_pending; it is tried at most once per run. save_report()
-        sets a report to complete.
+        recorded with ReportStore.record_failure(): it stays report_pending and
+        is tried at most once per run; after 3 failed runs it becomes FAILED and
+        leaves the queue (#21). save_report() sets a report to complete.
+        Each report gets its estimated energy and CO2 (fairtag.energy, ADR-019)
+        in report["footprint"]: this pod lives too short for Prometheus to scrape
+        the energy metrics reliably, so the saved report keeps them.
         The queue metrics are not set here: the API's /metrics calls
         fairtag.reports.update_queue_metrics(), because this pod lives too short.
         Returns how many reports were completed.
@@ -221,16 +236,39 @@ class Orchestrator:
                     if audit is None or audit.status != AuditStatus.REPORT_PENDING:
                         log.info("report %s is no longer pending; skipped", item.audit_id)
                         continue
-                    report = self.report_generator.generate(audit.result, tier)
+                    with measure("report", tier, intensity, self.settings, clock) as run:
+                        report = self.report_generator.generate(audit.result, tier)
+                    report = {**report, "footprint": run.footprint.to_dict()}
                     self.reports.save_report(item.audit_id, report)
-                except Exception:
+                except Exception as exc:
                     REPORT_FAILURES.inc()
-                    log.exception("report %s failed; it stays pending", item.audit_id)
+                    log.exception("report %s failed", item.audit_id)
+                    self._record_failure(item.audit_id, exc)
                     continue
                 completed += 1
                 log.info("report %s complete (tier %s)", item.audit_id, tier)
 
+    def _record_failure(self, audit_id: str, exc: Exception) -> None:
+        """Count the failed attempt in the Reports DB; the 3rd one sets FAILED, so it no longer blocks the queue."""
+        try:
+            status = self.reports.record_failure(audit_id, f"{type(exc).__name__}: {exc}")
+        except Exception:  # boundary: the DB may be why the report failed; the other reports still run
+            log.exception("failed attempt of report %s not recorded; it stays pending", audit_id)
+            return
+        log.warning("report %s failed; status now %s", audit_id, status)
+
     # ------------------------------------------------------------------ UC3
+    def brands(self, brand_id: str) -> list[BrandInfo]:
+        """The caller's brand and its catalogue; empty while no catalogue is imported (GET /brands)."""
+        try:
+            return [self.catalogues.brand_info(brand_id)]
+        except KeyError:
+            return []
+
+    def list_audits(self, brand_id: str) -> list[AuditRecord]:
+        """The brand's past audits, newest first (GET /audits); only its own (N3)."""
+        return self.reports.list_for_brand(brand_id)
+
     def get_audit(self, audit_id: str, brand_id: str) -> AuditRecord:
         """The stored audit, if it belongs to the brand; otherwise AuditNotFound."""
         audit = self.reports.get(audit_id)
@@ -239,11 +277,19 @@ class Orchestrator:
         return audit
 
     def get_report(self, audit_id: str, brand_id: str, now: datetime | None = None) -> ReportView:
-        """The full report from storage; a pending one is never generated here (it waits for a greener grid)."""
+        """The full report from storage; a pending one is never generated here (it waits for a greener grid).
+
+        Raises ReportFailed when the report CronJob gave up on it (FAILED).
+        """
         audit = self.get_audit(audit_id, brand_id)
         if audit.status == AuditStatus.REPORT_PENDING:
             waiting = (now or datetime.now(UTC)) - audit.created_at
             return ReportView(audit_id, audit.status, waiting_s=int(waiting.total_seconds()))
+        if audit.status == AuditStatus.FAILED:
+            raise ReportFailed(
+                f"the report of audit {audit_id!r} failed several times and is not retried; "
+                "the score is still valid, a new catalogue import gets a new report"
+            )
         if audit.report is None:
             raise OrchestratorError(f"audit {audit_id!r} is {audit.status!r} but has no report")
         return ReportView(audit_id, audit.status, report=audit.report)

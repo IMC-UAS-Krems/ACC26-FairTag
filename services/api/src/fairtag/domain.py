@@ -39,6 +39,7 @@ class AuditStatus(StrEnum):
 
     COMPLETE = "complete"  # score and full report are stored
     REPORT_PENDING = "report_pending"  # score stored, full report waits for a greener grid
+    FAILED = "failed"  # score stored, the report failed MAX_REPORT_ATTEMPTS times: no more retries
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,16 @@ class MatchResult:
     model_name: str  # e.g. "llama3.2:3b"
     duration_s: float
     steps: tuple[str, ...] = ()  # visible internal steps of the agent
+
+
+@dataclass(frozen=True)
+class BrandInfo:
+    """A brand's current catalogue, as stored at its last import (GET /brands)."""
+
+    brand_id: str
+    catalogue_version: str
+    product_count: int
+    imported_at: datetime
 
 
 @dataclass(frozen=True)

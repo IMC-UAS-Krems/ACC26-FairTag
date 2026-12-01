@@ -23,6 +23,9 @@ secrets:
   # optional: empty = the Carbon Controller uses only simulated values (ADR-017).
   # Set it once with --set or in values.local.yaml; upgrades keep the stored key.
   electricityMapsApiKey: ""
+  # API keys of the brands (N3), "key:brand,key:brand"; empty = every audit route answers 401.
+  # Set it in values.local.yaml (--set splits on commas); upgrades keep the stored keys.
+  apiKeys: ""
 
 # Shared, non-secret configuration -> ConfigMap fairtag-config
 config:
