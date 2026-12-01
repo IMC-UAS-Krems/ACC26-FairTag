@@ -3,7 +3,7 @@
 Routes (docs/api/api-spec.md); each one calls one orchestrator method:
 
     GET  /brands               brands(brand)             200 the key's brand and its catalogue (or [])
-    POST /audits               analyse_brand(brand)      200 complete or failed · 202 report pending
+    POST /audits               analyse_brand(brand)      200 complete or failed · 202 report pending or running
     GET  /audits               list_audits(brand)        200 the brand's past audits, newest first
     GET  /audits/{id}          get_audit(id, brand)      200 audit JSON without the full report
     GET  /audits/{id}/report   get_report(id, brand)     200 full report · 202 still pending · 409 failed
@@ -34,13 +34,14 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_
 
 from fairtag.config import get_settings
 from fairtag.domain import AuditStatus
-from fairtag.orchestrator import AuditNotFound, BrandNotFound, Orchestrator, ReportFailed
+from fairtag.orchestrator import AuditNotFound, AuditRunning, BrandNotFound, Orchestrator, ReportFailed
 from fairtag.reports import update_queue_metrics
 from fairtag.scoring import ScoringError
 from fairtag.worker import build_orchestrator
 
 log = logging.getLogger("fairtag.api")
 settings = get_settings()
+RETRY_AFTER_S = 30  # "audit running": the frontend asks again after this; matching takes minutes
 app = FastAPI(title="FairTag API", version=settings.app_version)
 
 REQUESTS = Counter(
@@ -142,6 +143,14 @@ def unscorable(request: Request, exc: ScoringError) -> JSONResponse:
 @app.exception_handler(ReportFailed)
 def report_failed(request: Request, exc: ReportFailed) -> JSONResponse:
     return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+@app.exception_handler(AuditRunning)
+def audit_running(request: Request, exc: AuditRunning) -> JSONResponse:
+    """Not an error: the first request is still matching. Never stored, so AuditStatus has no 'running'."""
+    return JSONResponse(
+        {"status": "running", "detail": str(exc)}, status_code=202, headers={"Retry-After": str(RETRY_AFTER_S)}
+    )
 
 
 @app.exception_handler(psycopg.OperationalError)

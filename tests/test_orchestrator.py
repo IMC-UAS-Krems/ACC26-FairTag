@@ -22,6 +22,7 @@ from fairtag.config import Settings
 from fairtag.domain import AuditRecord, AuditStatus, BrandInfo, Gender, MatchResult, ModelTier, Pair, Product
 from fairtag.orchestrator import (
     AuditNotFound,
+    AuditRunning,
     BrandNotFound,
     Orchestrator,
     OrchestratorError,
@@ -221,6 +222,43 @@ def test_cache_hit_counts_no_energy():
     before = audit_co2_runs("large")
     build_orchestrator(store=FakeStore((stored("old"),))).analyse_brand(BRAND)
     assert audit_co2_runs("large") == before
+
+
+class ReentrantMatcher(FakeMatcher):
+    """Asks for the same audit again while matching: like a user clicking again after a timeout."""
+
+    def __init__(self, fail: bool = False):
+        super().__init__()
+        self.orchestrator: Orchestrator | None = None
+        self.second: Exception | None = None
+        self.fail = fail
+
+    def match(self, products: list[Product], tier: ModelTier) -> MatchResult:
+        try:
+            self.orchestrator.analyse_brand(BRAND)
+        except AuditRunning as exc:
+            self.second = exc
+        if self.fail:
+            raise RuntimeError("LLM gone")
+        return super().match(products, tier)
+
+
+def test_second_request_while_matching_raises_audit_running_and_does_not_match_again():
+    matcher = ReentrantMatcher()
+    orch = matcher.orchestrator = build_orchestrator(matcher=matcher)
+    audit = orch.analyse_brand(BRAND)
+    assert isinstance(matcher.second, AuditRunning)
+    assert len(matcher.calls) == 1
+    assert orch.analyse_brand(BRAND).audit_id == audit.audit_id  # done: now a cache hit
+
+
+def test_failed_matching_does_not_leave_the_catalogue_marked_as_running():
+    matcher = ReentrantMatcher(fail=True)
+    orch = matcher.orchestrator = build_orchestrator(matcher=matcher)
+    with pytest.raises(RuntimeError):
+        orch.analyse_brand(BRAND)
+    matcher.fail = False
+    assert orch.analyse_brand(BRAND).status == AuditStatus.COMPLETE
 
 
 def test_cache_hit_is_counted_with_the_cached_tier():

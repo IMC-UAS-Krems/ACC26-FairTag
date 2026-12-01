@@ -19,7 +19,7 @@ from fairtag import api
 from fairtag.api import ApiKeyError, app, get_api_keys, get_orchestrator, parse_api_keys
 from fairtag.config import get_settings
 from fairtag.domain import AuditRecord, AuditStatus, BrandInfo, ModelTier
-from fairtag.orchestrator import AuditNotFound, BrandNotFound, ReportFailed, ReportView
+from fairtag.orchestrator import AuditNotFound, AuditRunning, BrandNotFound, ReportFailed, ReportView
 from fairtag.scoring import ScoringError
 
 client = TestClient(app)
@@ -291,6 +291,14 @@ def test_post_audit_on_amber_answers_202_with_report_null(orchestrator):
     assert resp.status_code == 202
     assert resp.json()["status"] == "report_pending"
     assert resp.json()["report"] is None
+
+
+def test_post_audit_while_the_same_catalogue_is_matched_answers_202_running(orchestrator):
+    orchestrator.error = AuditRunning("an audit of brand 'demo-basics' is running, try again shortly")
+    resp = client.post("/audits", headers=AUTH)
+    assert resp.status_code == 202
+    assert resp.json()["status"] == "running"
+    assert resp.headers["Retry-After"] == "30"
 
 
 def test_post_audit_of_failed_report_answers_200_with_the_score(orchestrator):

@@ -32,6 +32,7 @@ Design notes:
 """
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -70,6 +71,10 @@ class BrandNotFound(OrchestratorError, LookupError):
 
 class ReportFailed(OrchestratorError):
     """The report failed too often and is not retried (status FAILED, the API answers 409)."""
+
+
+class AuditRunning(OrchestratorError):
+    """An audit of the same catalogue is already running (the API answers 202 "running")."""
 
 
 class CarbonPolicy(Protocol):
@@ -118,6 +123,10 @@ class Orchestrator:
         self.matcher = matcher
         self.scorer = scorer
         self.report_generator = report_generator
+        # shortcut: per process only; with 2-3 API replicas a retry can land on another pod and
+        # match again. Good enough with 1 replica; for more, a shared marker in the database.
+        self._running: set[tuple[str, str]] = set()  # (brand, catalogue version) being matched now
+        self._running_lock = threading.Lock()  # API routes run in a thread pool
 
     # ------------------------------------------------------------------ UC1
     def analyse_brand(self, brand_id: str) -> AuditRecord:
@@ -125,8 +134,9 @@ class Orchestrator:
 
         A cached audit can also be FAILED: its score is valid, only the report is missing.
 
-        Raises BrandNotFound for a brand without a catalogue, and
-        fairtag.scoring.ScoringError when a product cannot be scored (bad data).
+        Raises BrandNotFound for a brand without a catalogue,
+        fairtag.scoring.ScoringError when a product cannot be scored (bad data), and
+        AuditRunning while the same catalogue is being audited (a click after a timeout).
         """
         # 1. Cache: an unchanged catalogue is never audited twice, so no LLM call at all.
         version = self._catalogue(self.catalogues.catalogue_version, brand_id)
@@ -136,6 +146,20 @@ class Orchestrator:
             log.info("audit %s of brand %r served from cache", cached.audit_id, brand_id)
             return cached
 
+        # Matching takes minutes: a second request for the same catalogue must not start it again.
+        key = (brand_id, version)
+        with self._running_lock:
+            if key in self._running:
+                raise AuditRunning(f"an audit of brand {brand_id!r} is running, try again shortly")
+            self._running.add(key)
+        try:
+            return self._new_audit(brand_id, version)
+        finally:
+            with self._running_lock:
+                self._running.discard(key)
+
+    def _new_audit(self, brand_id: str, version: str) -> AuditRecord:
+        """Steps 2-5 for a catalogue version that has no stored audit yet."""
         # 2.-4. Tier, matching, scoring.
         signal = self.carbon.signal()
         tier = signal.tier
@@ -247,7 +271,7 @@ class Orchestrator:
                         report = self.report_generator.generate(audit.result, tier)
                     report = {**report, "footprint": run.footprint.to_dict()}
                     self.reports.save_report(item.audit_id, report)
-                except Exception as exc:
+                except Exception as exc:  # boundary: one failing report must not stop the queue
                     REPORT_FAILURES.inc()
                     log.exception("report %s failed", item.audit_id)
                     self._record_failure(item.audit_id, exc)

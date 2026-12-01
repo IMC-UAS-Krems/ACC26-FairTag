@@ -18,10 +18,12 @@ An audit request can take different paths. If a finished report exists, it is re
 
 We use option 2. The Main Orchestrator inside the FairTag API handles every audit request:
 
-1. look for a completed audit in the database (cache, see ADR-004)
-2. ask the Carbon Controller for the tier (`GET /carbon/tier`)
+1. look for a stored audit of this catalogue version in the database: the complete one, otherwise the newest pending or failed one (cache, see ADR-004)
+2. ask the Carbon Controller for the tier and the carbon intensity (`GET /carbon/status`, one call)
 3. run matching with the large or small model, then the deterministic scoring
 4. GREEN: generate the full report now; otherwise save the score and mark the report PENDING
+
+While one request matches a catalogue (minutes on a laptop), a second request for the same catalogue does not start another matching: the API answers `202` "running" and the client asks again later.
 
 The carbon rules themselves stay in the Carbon Controller (ADR-001); the orchestrator only acts on its answer.
 
@@ -30,11 +32,12 @@ The carbon rules themselves stay in the Carbon Controller (ADR-001); the orchest
 **Advantages**
 - One place to read and test the request flow (sequence diagram 1).
 - Every request follows the same carbon policy.
-- The orchestrator is stateless, so the API can run 1–3 replicas.
+- The orchestrator keeps no request data between calls (it is all in the database), so the API can run 1–3 replicas.
 
 **Disadvantages**
 - The orchestrator depends on the Carbon Controller and the database being reachable.
 - More logic in one component, which must stay well tested.
+- The "audit running" check is kept in memory per API pod. With 2–3 replicas, a retry that lands on another pod can still start a second matching; a shared marker in the database would close that gap.
 
 **Sustainability**
 
