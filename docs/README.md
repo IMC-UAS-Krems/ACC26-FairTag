@@ -35,7 +35,7 @@ It is also designed to be **energy-aware**: when the electricity grid is carbon-
 
 *Example* (synthetic brand `pinkprice` in [`data/synthetic`](../data/synthetic), generated from the real Uniqlo data): the women's PUFFERTECH Jacket costs €59.90 in 50% polyamide / 50% polyester (M = 0.5 × 4 + 0.5 × 3 = 3.5, Q = 17.11); the men's version costs the same €59.90 in 100% polyamide (M = 4, Q = 14.97). Same price, cheaper fabric: G = +14.29%, so **S = 85.71**, and the gap would be 0 at a women's price of €52.41. A pink-tax pair in the same catalogue, a women's PUFFERTECH Parka at €92.90 vs. €69.90 for the men's (both 100% polyamide), gives G = +32.90% and S = 67.10. The whole `pinkprice` catalogue scores **81.56**; the all-fair brand `fairline` scores 100. Details: [Data and AI design](data-ai/data-ai-design.md).
 
-The material values are **configuration, not database data**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
+The material values are **configuration**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
 
 The LLM **never calculates a number**: it finds the women's/men's pairs and, in the full report, writes short comments on the charts. Scoring is plain code, which keeps results explainable and repeatable (ADR-005, ADR-021).
 
@@ -197,7 +197,7 @@ curl localhost:8000/health
 minikube start --cpus 4 --memory 8g
 minikube addons enable metrics-server
 eval $(minikube docker-env)
-for s in api carbon scaler; do docker build -t fairtag-$s:0.0.0-dev services/$s; done
+for s in api carbon scaler frontend; do docker build -t fairtag-$s:0.0.0-dev services/$s; done
 helm upgrade --install fairtag charts/fairtag -n fairtag --create-namespace \
   --set secrets.postgresPassword=<choose one>
 kubectl get pods -n fairtag -w
@@ -210,6 +210,7 @@ The brands' API keys go into the same file (`secrets.apiKeys: "key1:demo-basics,
 
 | What | macOS (`scripts/open_ports.sh`) | Linux (NodePort) |
 |---|---|---|
+| Frontend | `http://localhost:8501` | `http://$(minikube ip):30501` |
 | API health / docs | `http://localhost:8000/health`, `/docs` | `http://$(minikube ip):30080` |
 | Carbon status | `http://localhost:8001/carbon/status` | `http://$(minikube ip):30081` |
 | Prometheus (alerts at `/alerts`) | `http://localhost:9090` | `http://$(minikube ip):30900` |
@@ -305,7 +306,7 @@ docs/                 documentation
 ├── carbon/           carbon-aware design and SLO test report
 ├── data-ai/          data and AI design, sample audit JSON
 └── diagrams/         UML diagrams (PlantUML + PNG)
-services/             one folder per service (api, carbon, scaler), each with its own Dockerfile
+services/             one folder per service (api, carbon, scaler, frontend), each with its own Dockerfile
 tests/                tests (run by CI, ≥ 90 % coverage)
 scripts/              helper scripts (local CI, minikube zones, port forwarding, carbon gate)
 charts/fairtag/       Helm chart (Kubernetes manifests, Grafana dashboards, alert rules)
@@ -371,10 +372,3 @@ docker-compose.yml    local development setup
 - ADRs: data generation, LLM matching with deterministic scoring, storage; review ADR-005 and ADR-006 from Checkpoint 1
 - Diagrams: domain-model class diagram; sequences "Request audit report" and "Retrieve cached report" (one database); re-render the PNGs
 - Own tests
-
-### Shared
-- Freeze the interfaces in the first days: OpenAPI spec, metric names, scale endpoint, model-tier parameter, `/carbon/status`, and the score/pair JSON format
-- Split the written report, README and slides by section, with A integrating
-- Rehearse: each person walks through another person's sequence diagram
-
-> **Timing note:** B's load test and availability measurement need a working deployment, so they land in the last days before the feature freeze. Start the alert rules and persistence test early, and leave the measurements until the skeleton and C's scoring are running on K8s.

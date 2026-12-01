@@ -45,7 +45,7 @@ cat <<EOF
 Done. Build the images on the core node and install FairTag with zones:
 
   eval \$(minikube docker-env)
-  for s in api carbon scaler; do docker build -t fairtag-\$s:0.0.0-dev services/\$s; done
+  for s in api carbon scaler frontend; do docker build -t fairtag-\$s:0.0.0-dev services/\$s; done
   helm upgrade --install fairtag charts/fairtag -n fairtag --create-namespace \\
     --set secrets.postgresPassword=<choose one> \\
     --set zones.enabled=true --set-string zones.label=$LABEL \\

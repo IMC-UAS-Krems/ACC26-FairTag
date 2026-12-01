@@ -105,7 +105,7 @@ jobs:
     runs-on: ${{ vars.RUNNER || 'self-hosted' }}
     strategy:
       matrix:
-        service: [api, carbon, scaler]
+        service: [api, carbon, scaler, frontend]
     steps:
       - uses: actions/checkout@v4
       # Build only (no registry): proves the Dockerfile works. On our own machine

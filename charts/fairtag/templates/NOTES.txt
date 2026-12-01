@@ -1,9 +1,10 @@
 FairTag {{ include "fairtag.tag" . }} deployed to namespace {{ .Release.Namespace }}.
 
   On macOS (minikube Docker driver) the NodePort URLs below are not reachable:
-  run scripts/open_ports.sh and use localhost:8000 (API), :8001 (carbon),
-  :9090 (Prometheus), :3000 (Grafana) instead.
+  run scripts/open_ports.sh and use localhost:8501 (frontend), :8000 (API),
+  :8001 (carbon), :9090 (Prometheus), :3000 (Grafana) instead.
 
+  Frontend:       http://$(minikube ip):{{ .Values.frontend.nodePort }}
   API health:     curl http://$(minikube ip):{{ .Values.api.nodePort }}/health
   API docs:       http://$(minikube ip):{{ .Values.api.nodePort }}/docs
   Carbon status:  curl http://$(minikube ip):{{ .Values.carbon.nodePort }}/carbon/status
