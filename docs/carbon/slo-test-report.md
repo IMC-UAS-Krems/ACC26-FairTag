@@ -14,7 +14,7 @@ Saving CO₂ should not make FairTag unusable. So we check if the SLOs from the 
 - for the test the carbon controller checks every 10 s instead of 5 min, otherwise the test would take hours (the rules stay the same, only faster)
 - test data: our synthetic catalogues, brand_b has a ground truth file for the F1 check
 - script: `tests/slo/slo_test.py`
-- CO₂: CodeCarbon in every service that does work, results in Grafana
+- CO₂: our own estimate (power × time × carbon intensity) for every audit and report, results in Grafana and in each saved report; CodeCarbon only for the CI test runs
 
 Date of the test run: _tbd_
 Laptop / hardware: _tbd_
@@ -32,9 +32,9 @@ Models used (large / small): _tbd_
 | T6 | S6 zone switch | NO gets 100 better than AT, measure until llm-large runs in NO | max. 15 min |
 | T6b | S1 during the switch | while T5 and T6 run, send a request every 2 s and count the failed ones | ≥ 99 % successful |
 | T7 | S4 full report | in AMBER/RED the report is queued, then switch to GREEN and check if it gets created | under 5 min in GREEN, max. 24 h otherwise |
-| T8 | CO₂ saving | simulated day once with carbon-aware behaviour and once with the baseline (always large model, everything right away), compare gCO₂e from CodeCarbon | at least 30 % less |
+| T8 | CO₂ saving | simulated day once with carbon-aware behaviour and once with the baseline (always large model, everything right away), compare the estimated gCO₂e | at least 30 % less |
 
-T1 to T6b are done by the script. T7 and T8 we do by hand with Grafana and the CodeCarbon results.
+T1 to T6b are done by the script. T7 and T8 we do by hand with Grafana, the saved report footprints and `scripts/estimate_idle_co2.py`.
 
 ## Results
 
@@ -69,7 +69,7 @@ T1 to T6b are done by the script. T7 and T8 we do by hand with Grafana and the C
 
 ## Limits of the measurement
 
-- CodeCarbon only measures the energy inside the container where it runs. It does not see idle pods (e.g. llm-large running but not used in AMBER), Kubernetes itself, the database or the network. For llm-large we estimate the idle energy with power × time (time from the `llm_large_replicas` metric).
+- The CO₂ values are estimates, not measurements: the power per model is a rough laptop value. They do not include Kubernetes itself, the database or the network. For llm-large we estimate the idle energy with power × time (time from the `fairtag_scaler_desired_replicas{deployment="llm-large"}` metric).
 - Everything runs on one laptop, so the numbers are not the same as on real servers.
 - The carbon values in the test are simulated, not from the real grid.
 

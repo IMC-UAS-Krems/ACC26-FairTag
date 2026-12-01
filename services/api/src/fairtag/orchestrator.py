@@ -39,6 +39,7 @@ from prometheus_client import Counter
 
 from fairtag.config import Settings
 from fairtag.domain import AuditRecord, AuditStatus, ModelTier, Pair
+from fairtag.energy import measure
 from fairtag.interfaces import CatalogueStore, Matcher, ReportStore
 from fairtag.reports import REPORT_FAILURES, ReportGenerator
 from fairtag.scoring import CatalogueScore
@@ -163,13 +164,15 @@ class Orchestrator:
         self,
         queue_allowed: bool,
         tier: ModelTier,
+        intensity: float | None = None,
         now: datetime | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> int:
         """Generate the queued full reports (sequence diagram 2).
 
-        Called by the report CronJob (fairtag.worker) on every run. queue_allowed
-        and tier both come from one GET /carbon/status (GREEN = allowed + large).
+        Called by the report CronJob (fairtag.worker) on every run. queue_allowed,
+        tier and intensity (gCO2/kWh, None if unknown) all come from one
+        GET /carbon/status (GREEN = allowed + large).
         24 h rule (carbon-design.md, settings.max_report_wait_h):
           - allowed (GREEN): all PENDING reports, with the controller's tier
           - not allowed: only reports that waited 24 h or more, with "small"
@@ -180,6 +183,9 @@ class Orchestrator:
         A failing report is logged, counted in fairtag_report_failures_total and
         stays report_pending; it is tried at most once per run. save_report()
         sets a report to complete.
+        Each report gets its estimated energy and CO2 (fairtag.energy, ADR-019)
+        in report["footprint"]: this pod lives too short for Prometheus to scrape
+        the energy metrics reliably, so the saved report keeps them.
         The queue metrics are not set here: the API's /metrics calls
         fairtag.reports.update_queue_metrics(), because this pod lives too short.
         Returns how many reports were completed.
@@ -221,7 +227,9 @@ class Orchestrator:
                     if audit is None or audit.status != AuditStatus.REPORT_PENDING:
                         log.info("report %s is no longer pending; skipped", item.audit_id)
                         continue
-                    report = self.report_generator.generate(audit.result, tier)
+                    with measure("report", tier, intensity, self.settings, clock) as run:
+                        report = self.report_generator.generate(audit.result, tier)
+                    report = {**report, "footprint": run.footprint.to_dict()}
                     self.reports.save_report(item.audit_id, report)
                 except Exception:
                     REPORT_FAILURES.inc()
