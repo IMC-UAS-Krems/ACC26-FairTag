@@ -75,6 +75,16 @@ class MatchResult:
 
 
 @dataclass(frozen=True)
+class BrandInfo:
+    """A brand's current catalogue, as stored at its last import (GET /brands)."""
+
+    brand_id: str
+    catalogue_version: str
+    product_count: int
+    imported_at: datetime
+
+
+@dataclass(frozen=True)
 class AuditRecord:
     """One stored audit, as the report store returns it."""
 

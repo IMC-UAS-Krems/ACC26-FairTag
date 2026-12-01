@@ -8,7 +8,7 @@ Fashion brands often sell near-identical basics (T-shirts, jeans, hoodies) in wo
 
 It is also designed to be **energy-aware**: when the electricity grid is carbon-intensive, FairTag switches to a smaller LLM, returns only the score, and defers the heavy report until the grid is greener.
 
-> Developed and tested on **synthetic catalogues** only (scraping real fashion sites is legally and technically restricted).
+> Tested on real product data collected by hand from shop websites (Uniqlo, H&M, Bershka), plus synthetic catalogues generated from it (ADR-023).
 
 ---
 
@@ -33,11 +33,11 @@ It is also designed to be **energy-aware**: when the electricity grid is carbon-
 3. **Gap** `G = (Q_w − Q_m) / Q_m × 100%`
 4. **Equity score** `S = max(0, 100 − |G|)`, where 100 means perfectly fair.
 
-*Example* (from the sample data in [`data-ai/sample_audit.json`](data-ai/sample_audit.json)): a women's relaxed tee at €24.99 (60% cotton / 40% polyester, M=4.8, Q=5.21) vs. the men's version at €19.99 (100% cotton, M=6, Q=3.33) gives G=56.27%, so **S=43.73**. The gap would be 0 at a women's price of €15.99. Details: [Data and AI design](data-ai/data-ai-design.md).
+*Example* (synthetic brand `pinkprice` in [`data/synthetic`](../data/synthetic), generated from the real Uniqlo data): the women's PUFFERTECH Jacket costs €59.90 in 50% polyamide / 50% polyester (M = 0.5 × 4 + 0.5 × 3 = 3.5, Q = 17.11); the men's version costs the same €59.90 in 100% polyamide (M = 4, Q = 14.97). Same price, cheaper fabric: G = +14.29%, so **S = 85.71**, and the gap would be 0 at a women's price of €52.41. A pink-tax pair in the same catalogue, a women's PUFFERTECH Parka at €92.90 vs. €69.90 for the men's (both 100% polyamide), gives G = +32.90% and S = 67.10. The whole `pinkprice` catalogue scores **81.56**; the all-fair brand `fairline` scores 100. Details: [Data and AI design](data-ai/data-ai-design.md).
 
 The material values are **configuration, not database data**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
 
-The LLM is used **only for matching**. Scoring is plain code, which keeps results explainable and repeatable (ADR: *LLM Matching with Deterministic Scoring*).
+The LLM **never calculates a number**: it finds the women's/men's pairs and, in the full report, writes short comments on the charts. Scoring is plain code, which keeps results explainable and repeatable (ADR-005, ADR-021).
 
 ---
 
@@ -256,7 +256,7 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 | [ADR-003](adr/ADR-003-central-orchestrator-energy-policy.md) | Central orchestrator with an energy policy | Accepted (Checkpoint 1) |
 | [ADR-004](adr/ADR-004-audit-result-caching.md) | Cache audit results in the database | Accepted (Checkpoint 1) |
 | [ADR-005](adr/ADR-005-llm-matching-deterministic-scoring.md) | LLM for matching, fixed formula for scoring | Accepted (Checkpoint 1) |
-| [ADR-006](adr/ADR-006-preloaded-synthetic-catalogues.md) | Preloaded synthetic catalogues | Accepted (Checkpoint 1) |
+| [ADR-006](adr/ADR-006-preloaded-synthetic-catalogues.md) | Preloaded synthetic catalogues | Superseded by ADR-023 |
 | [ADR-007](adr/ADR-007-containers-kubernetes-helm.md) | Containers on Kubernetes (minikube), deployed with Helm | Proposed |
 | [ADR-008](adr/ADR-008-scaling-hook-least-privilege.md) | Separate scaling hook with least-privilege RBAC | Proposed |
 | [ADR-009](adr/ADR-009-cicd-github-actions.md) | CI/CD with GitHub Actions on a self-hosted runner | Proposed |
@@ -272,8 +272,10 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 | [ADR-019](adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂ with CodeCarbon plus estimation | Proposed |
 | [ADR-020](adr/ADR-020-frontend-streamlit.md) | Frontend with Streamlit | Proposed |
 | [ADR-021](adr/ADR-021-report-generation.md) | Report generation with Plotly | Proposed |
+| [ADR-023](adr/ADR-023-collected-product-data.md) | Hand-collected product data, synthetic catalogues generated from it | Accepted |
+| [ADR-024](adr/ADR-024-one-database.md) | One PostgreSQL database for catalogues, audits and reports | Accepted |
 
-`TODO: API-key authentication (Lucía), database/storage design (Irena). ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
+`TODO: API-key authentication (Lucía). ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
 
 ## Diagrams
 PlantUML sources (`.puml`) are the reference. The PNGs of the first four are from Checkpoint 1 and still need to be re-rendered after the 23.11.2026 update (`TODO`).
@@ -287,6 +289,8 @@ PlantUML sources (`.puml`) are the reference. The PNGs of the first four are fro
 | Deployment diagram | [deployment_diagram.puml](diagrams/deployment/deployment_diagram.puml) | `TODO` |
 | Sequence: deploy new version | [sequence_deploy_new_version.puml](diagrams/sequence/sequence_deploy_new_version.puml) | `TODO` |
 | Sequence: monitoring alert | [sequence_monitoring_alert.puml](diagrams/sequence/sequence_monitoring_alert.puml) | `TODO` |
+| Sequence: retrieve cached report | [sequence_retrieve_cached_report.puml](diagrams/sequence/sequence_retrieve_cached_report.puml) | `TODO` |
+| Class: domain model (data and AI) | [domain_model.puml](diagrams/class/domain_model.puml) | `TODO` |
 
 ## Status
 - [x] Checkpoint 1 – Architecture (31 Oct 2026)
@@ -365,7 +369,7 @@ docker-compose.yml    local development setup
 - Publish a sample JSON of a score and pair list early, so A can build the report and frontend against it
 - Replace the README scoring example with a real one from the synthetic data
 - ADRs: data generation, LLM matching with deterministic scoring, storage; review ADR-005 and ADR-006 from Checkpoint 1
-- Diagrams: domain-model class diagram; sequences "Request audit report" and "Retrieve cached report"; re-render the outdated PNG of sequence diagram 1
+- Diagrams: domain-model class diagram; sequences "Request audit report" and "Retrieve cached report" (one database); re-render the PNGs
 - Own tests
 
 ### Shared
