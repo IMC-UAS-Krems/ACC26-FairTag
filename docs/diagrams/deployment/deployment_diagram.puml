@@ -65,8 +65,8 @@ node "Demo laptop" as Laptop <<device>> {
       node "grafana pod" as GrafPod <<pod>> {
         artifact "Grafana + dashboards" as GrafImg
       }
-      node "frontend pod\n«planned»" as FrontPod <<pod>> #EEEEEE;line.dashed {
-        artifact "Streamlit app\n«planned»" as FrontImg #EEEEEE;line.dashed
+      node "frontend pod" as FrontPod <<pod>> {
+        artifact "Streamlit app" as FrontImg
       }
       storage "postgres data" as PgPvc <<persistent volume>>
       storage "small model cache" as SmallPvc <<persistent volume>>
@@ -87,9 +87,9 @@ Repo -- Runner : HTTPS (workflow jobs)
 Chart ..> Cluster : <<deploy>>
 
 ' ---------------------------------------------------------------- communication paths
-Browser -- FrontPod : HTTP «planned»
+Browser -- FrontPod : HTTP
 Browser -- ApiPod : HTTP + API key\n(API clients)
-FrontPod -- ApiPod : HTTP «planned»
+FrontPod -- ApiPod : HTTP + API key
 ApiPod -- PgPod : SQL
 WorkerPod -- PgPod : SQL
 ApiPod -- CarbonPod : HTTP
@@ -122,6 +122,5 @@ legend right
   artifact = what is deployed on a node (container image, chart, role)
   solid line = communication path, labelled with the protocol
   ..> <<deploy>> = the chart is deployed to the cluster
-  grey, dashed = «planned», not in the Helm chart yet
 endlegend
 @enduml

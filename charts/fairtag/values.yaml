@@ -11,6 +11,7 @@ image:
   apiRepository: fairtag-api
   carbonRepository: fairtag-carbon
   scalerRepository: fairtag-scaler
+  frontendRepository: fairtag-frontend
   tag: "" # empty = Chart.appVersion; CD sets the release version
   pullPolicy: Never
 
@@ -116,6 +117,12 @@ api:
     minReplicas: 1
     maxReplicas: 3
     targetCPUUtilization: 70
+
+frontend:
+  nodePort: 30501 # http://$(minikube ip):30501
+  resources: # Streamlit + Plotly
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { cpu: 500m, memory: 512Mi }
 
 worker:
   schedule: "*/5 * * * *" # same rhythm as the carbon signal polling

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 23.11.2026 (ADR-014 on persistent volumes merged into this ADR on 29.11.2026)
-- **Implementation (28.11.2026):** Done. One Dockerfile per service (`services/*/Dockerfile`) and the Helm chart `charts/fairtag` with the persistent volumes for PostgreSQL and the model caches, deployed and tested on minikube. Not yet: the frontend (no app yet) and the persistence test (N4) on the cluster.
+- **Implementation (01.12.2026):** Done. One Dockerfile per service (`services/*/Dockerfile`, including the Streamlit frontend) and the Helm chart `charts/fairtag` with the persistent volumes for PostgreSQL and the model caches, deployed and tested on minikube. Not yet: the persistence test (N4) on the cluster.
 
 ## Context
 
