@@ -1,8 +1,7 @@
 # ADR-004: Cache audit results in the database
 
-- **Status:** Accepted (Checkpoint 1)
+- **Status:** Accepted (Checkpoint 1); implemented 29.11.2026 in `storage.py` (ADR-024)
 - **Date:** 31.10.2026
-- **Implementation (28.11.2026):** Not yet. PostgreSQL runs in the cluster (ADR-007), but the store code (cache lookup, saving audits) does not exist yet. The interface is defined: `ReportStore.find_complete()` in `interfaces.py`. Planned.
 
 ## Context
 
@@ -35,5 +34,5 @@ A cache hit uses only a database read instead of an LLM run. We measure gCO₂e 
 
 ## Consequences
 
-- The cache layer is part of the data design (Irena).
-- The Grafana dashboard should show the cache-hit ratio.
+- The cache layer is part of the data design (Irena): `ReportStore.find_latest(brand, catalogue_version)` in `services/api/src/fairtag/storage.py` returns the newest complete audit, otherwise the newest one whose report is still pending. On an AMBER/RED grid every new audit is pending, so a lookup of complete audits only would miss every time and run the LLM again for each repeated request. The catalogue version is a SHA-256 hash of the brand's products, stored at import.
+- Every cache lookup (`find_latest` or `find_complete`) increments `fairtag_cache_lookups_total{result="hit"|"miss"}`, so the dashboard can show the cache-hit ratio.

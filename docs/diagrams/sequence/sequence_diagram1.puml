@@ -3,79 +3,76 @@ title Analyse brand (UC1)
 autonumber
 skinparam shadowing false
 
-actor Analyst
-participant "FairTag API" as API
-participant "Main Orchestrator" as Main
+actor "Brand analyst" as Analyst
+participant "API\n(FastAPI)" as API
+participant "Orchestrator" as Main
+database "FairTag DB\n(PostgreSQL)" as DB
 participant "Carbon Controller" as Carbon
-participant "Matching Agent" as Matcher
-participant "Large LLM" as LLMLarge
-participant "Small LLM" as LLMSmall
-participant "Score Calculator" as Calculator
-participant "Report Generator" as ReportGen
-database "Audit Data Store\n(PostgreSQL)" as Store
+participant "Matching agent\n(FairTag Matchmaker)" as Matcher
+participant "LLM large\n(Ollama)" as LLMLarge
+participant "LLM small\n(Ollama)" as LLMSmall
+participant "Scoring\n(+ material weights config)" as Scoring
+participant "Report generator" as ReportGen
 
-Analyst -> API : analyse brand (API key)
-API -> API : resolve brand from API key
+Analyst -> API : POST /audits + API key (the key gives the brand)
+activate API
 break missing or unknown API key
     API --> Analyst : 401 not authorised
 end
 API -> Main : analyse_brand(brand_id)
+activate Main
 
-Main -> Store : catalogue_version(brand_id)
-Store --> Main : version
-Main -> Store : find_complete(brand_id, catalogue_version)
-Store --> Main : completed audit or none
+Main -> DB : catalogue_version(brand_id)
+DB --> Main : version (stored at import)
+Main -> DB : find_latest(brand_id, version)
+DB --> Main : newest complete audit, else newest pending, else None
 
-alt completed audit exists (cache hit)
-    Main --> API : audit (complete)
-    API --> Analyst : score and full report
-
-else no completed audit
-    Main -> Carbon : CarbonPolicy: model tier?
-    Carbon --> Main : tier (large / small)
-    note right of Carbon
-      Controller unreachable:
-      treated as AMBER (small, report queued).
-    end note
-
-    Main -> Store : load_products(brand_id)
-    Store --> Main : products
+alt cache hit (ADR-004)
+    Main --> API : stored audit
+    API --> Analyst : 200 score + report, or 202 score + "pending" (no LLM call)
+else cache miss
+    Main -> Carbon : GET /carbon/status
+    Carbon --> Main : tier (large / small) + level
+    Main -> DB : load_products(brand_id)
+    DB --> Main : products
 
     Main -> Matcher : match(products, tier)
-    Matcher -> Matcher : group by product type,\nshortlist candidates
-    alt tier large and Large LLM running
-        Matcher -> LLMLarge : judge shortlisted pairs
-        LLMLarge --> Matcher : chosen pairs
-    else tier small, or Large LLM switched off
-        Matcher -> LLMSmall : judge shortlisted pairs
-        LLMSmall --> Matcher : chosen pairs
+    activate Matcher
+    note right of Matcher
+      group -> shortlist -> judge -> validate (ADR-005).
+      Prices and materials are not sent to the LLM.
+    end note
+    alt tier large
+        Matcher -> LLMLarge : POST /api/chat (JSON answer)
+        LLMLarge --> Matcher : pairs
+    else tier small, or large switched off (RED)
+        Matcher -> LLMSmall : POST /api/chat (JSON answer)
+        LLMSmall --> Matcher : pairs
     end
-    Matcher -> Matcher : validate answers\n(rule-based fallback)
-    Matcher --> Main : MatchResult (pairs, model used)
+    Matcher --> Main : MatchResult (pairs, model used, steps)
+    deactivate Matcher
 
-    Main -> Calculator : score_catalogue(brand_id, pairs)
-    Calculator -> Calculator : material scores, gaps,\nequity score
-    Calculator --> Main : catalogue score
+    Main -> Scoring : score_catalogue(brand_id, pairs)
+    Scoring --> Main : CatalogueScore (same pairs, same score: N1)
 
-    alt tier large (GREEN)
-        Main -> ReportGen : generate(result, tier)
-        ReportGen --> Main : full report
-        Main -> Store : save_audit(..., status complete, report)
-        Store --> Main : audit id
-        Main --> API : audit (complete)
-        API --> Analyst : score and full report
-    else tier small (AMBER / RED)
-        Main -> Store : save_audit(..., status report_pending)
-        Store --> Main : audit id
-        Main --> API : audit (report pending)
-        API --> Analyst : score and audit id (report pending)
+    alt GREEN: full report now
+        Main -> ReportGen : build report(score)
+        ReportGen --> Main : report
+        Main -> DB : save_audit(..., COMPLETE, report)
+    else AMBER / RED: report later (ADR-003)
+        Main -> DB : save_audit(..., REPORT_PENDING)
+        note right of DB : the report CronJob finishes it\non a greener grid (sequence 2)
     end
+    DB --> Main : audit_id
+    Main --> API : audit
+    API --> Analyst : 200 score + report, or 202 score + "pending"
 end
-
 note over Main, ReportGen
   The report generator adds one short LLM comment
   per chart, with the same tier (ADR-021).
   If the full report fails, the audit is saved
   as report pending and the CronJob retries it.
 end note
+deactivate Main
+deactivate API
 @enduml

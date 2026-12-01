@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 23.11.2026
-- **Implementation (30.11.2026):** Done: Prometheus and Grafana in the chart, the system-health dashboard, 6 alert rules and the report-queue metrics (#7). In review: the carbon dashboard (`carbon.json`, #19). Not yet: the AI dashboard (`ai.json`), and the API's `/metrics` does not expose the report-queue metrics yet.
+- **Implementation (30.11.2026):** Done: Prometheus and Grafana in the chart, the system-health dashboard, 6 alert rules and the report-queue metrics (#7), the carbon dashboard (`carbon.json`, #19) and the AI dashboard (`ai.json`, #12). Not yet: the API's `/metrics` does not expose the report-queue metrics yet.
 
 ## Context
 

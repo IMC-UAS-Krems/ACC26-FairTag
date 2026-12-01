@@ -2,12 +2,21 @@
 
 - Signal Provider: carbon intensity per zone from Electricity Maps, or the
   simulated value for that zone if Electricity Maps gives nothing (ADR-017).
-- Policy Engine: GREEN / AMBER / RED, changed only after `confirmations` real
-  readings in a row; no value at all -> AMBER right away (ADR-001). On every
-  level change it asks the Scaler to switch llm-large on (1) or off (0, RED).
+- Policy Engine: GREEN / AMBER / RED. Every zone keeps its own count of
+  readings in a row at the same level; a level is confirmed after
+  `confirmations` of them. No value at all -> AMBER right away (ADR-001).
+  On every level change it asks the Scaler to switch llm-large on (1) or
+  off (0, RED).
 - Zone Selector: moves llm-large to the greenest zone with POST /move on the
   Scaler (ADR-018).
-- Metrics Exporter: Prometheus gauges and counters.
+- Metrics Exporter: Prometheus gauges and counters. carbon_intensity_gco2_per_kwh is the
+  zone llm-large is in (team interface); carbon_zone_intensity_gco2_per_kwh{zone} has every zone.
+
+One check:
+1. Read every zone and update each zone's count.
+2. Decide the zone (maybe move llm-large).
+3. One level decision for the zone llm-large is in now. After a move this is
+   the new zone's confirmed level; if it is not confirmed yet, the level stays.
 
 The controller only decides. It never talks to Kubernetes itself, and it never
 raises because of the Scaler or Electricity Maps: it logs and tries again later.
@@ -67,8 +76,8 @@ class CarbonController:
         self._intensity: float | None = None
         self._source = "none"
         self._since = _now()
-        self._level_candidate: str | None = None
-        self._level_count = 0
+        # Per zone: the level of the last readings and how many in a row (ADR-001).
+        self._streaks: dict[str, tuple[str | None, int]] = {}
         self._move_target: str | None = None
         self._move_count = 0
         self._last_move: float | None = None
@@ -77,6 +86,12 @@ class CarbonController:
         self._g_intensity = Gauge(
             "carbon_intensity_gco2_per_kwh", "Current grid carbon intensity", registry=self.registry
         )
+        self._g_zone_intensity = Gauge(
+            "carbon_zone_intensity_gco2_per_kwh",
+            "Latest grid carbon intensity of every allowed zone (check or simulate)",
+            ["zone"],
+            registry=self.registry,
+        )
         self._g_level = Gauge("carbon_level", "Carbon level: 0=GREEN, 1=AMBER, 2=RED", registry=self.registry)
         self._c_switches = Counter(
             "carbon_zone_switches_total", "Times llm-large was moved to another zone", registry=self.registry
@@ -84,25 +99,35 @@ class CarbonController:
 
     # ------------------------------------------------------------ public
     def check(self) -> None:
-        """One 5-minute reading: read every zone, update the level, maybe move."""
+        """One 5-minute reading: read every zone, decide the zone, then decide the level once."""
         readings = {zone: self._read(zone) for zone in self.settings.allowed_zones}  # network, outside the lock
         with self._lock:
-            value, source = readings[self._zone]
-            self._observe(value, source)
+            for zone, (value, _) in readings.items():
+                self._count_reading(zone, value)
+                self._g_zone_intensity.labels(zone=zone).set(math.nan if value is None else value)
+            zone = self._zone
             if self.settings.zones:
-                self._select_zone({z: v for z, (v, _) in readings.items() if v is not None})
+                zone = self._select_zone({z: v for z, (v, _) in readings.items() if v is not None}) or zone
+            self._intensity, self._source = readings[zone]
+            self._decide_level(zone, self._intensity)
 
     def simulate(self, intensity: float, zone: str | None = None) -> dict:
-        """Set a value by hand (demo, SLO test). It is used right away."""
-        zone = zone or self.settings.initial_zone
-        if zone not in self.settings.allowed_zones:
-            raise ValueError(f"zone must be one of {', '.join(self.settings.allowed_zones)}")
+        """Set a value by hand (demo, SLO test). Without a zone it is for the zone llm-large is in now.
+
+        It changes the level right away only for the zone llm-large is in now. For another zone it
+        counts as confirmed and is used once llm-large moves there.
+        """
         with self._lock:
+            zone = zone or self._zone
+            if zone not in self.settings.allowed_zones:
+                raise ValueError(f"zone must be one of {', '.join(self.settings.allowed_zones)}")
             self._simulated[zone] = intensity
+            self._g_zone_intensity.labels(zone=zone).set(intensity)
+            level = self._classify(intensity)
+            self._streaks[zone] = (level, self.settings.confirmations)  # set by hand = confirmed
             if zone == self._zone:
                 self._intensity, self._source = intensity, "simulated"
-                self._reset_level_candidate()
-                self._set_level(self._classify(intensity))
+                self._set_level(level)
             return self.status()
 
     def status(self) -> dict:
@@ -156,39 +181,37 @@ class CarbonController:
     def _classify(self, intensity: float) -> str:
         return classify(intensity, self.settings.green_below, self.settings.red_above)
 
-    def _observe(self, value: float | None, source: str) -> None:
-        self._intensity, self._source = value, source
+    def _count_reading(self, zone: str, value: float | None) -> None:
+        """One more reading in a row at this level for `zone`; no value starts again at 0."""
+        if value is None:
+            self._streaks[zone] = (None, 0)
+            return
+        level = self._classify(value)
+        last, count = self._streaks.get(zone, (None, 0))
+        self._streaks[zone] = (level, count + 1 if level == last else 1)
+
+    def _decide_level(self, zone: str, value: float | None) -> None:
+        """The one level decision per check: the confirmed level of `zone`, else no change."""
         if value is None:  # no value at all -> AMBER right away (fail-open)
-            self._reset_level_candidate()
             self._set_level("AMBER")
             return
-        new = self._classify(value)
-        if new == self._level:
-            self._reset_level_candidate()
-            return
-        if new == self._level_candidate:
-            self._level_count += 1
-        else:
-            self._level_candidate, self._level_count = new, 1
-        if self._level_count >= self.settings.confirmations:
-            self._set_level(new)
-
-    def _reset_level_candidate(self) -> None:
-        self._level_candidate, self._level_count = None, 0
+        level, count = self._streaks[zone]
+        if count >= self.settings.confirmations:
+            self._set_level(level)
 
     def _set_level(self, level: str) -> None:
         if level == self._level:
             return
         log.info("level %s -> %s", self._level, level)
         self._level, self._since = level, _now()
-        self._reset_level_candidate()
         self._scale(0 if level == "RED" else 1, f"level {level}")
 
     # ---------------------------------------------------- zone selector
-    def _select_zone(self, values: dict[str, float]) -> None:
+    def _select_zone(self, values: dict[str, float]) -> str | None:
+        """Maybe move llm-large. Returns the new zone if it moved in this check, else None."""
         s = self.settings
         if not values:
-            return
+            return None
         best = min(values.values())
         # Lowest CO2 wins; zones less than `zone_min_advantage` from the best count as a tie -> cheapest wins.
         close = [z for z, v in values.items() if v - best < s.zone_min_advantage]
@@ -197,23 +220,25 @@ class CarbonController:
         current = values.get(self._zone)
         if target == self._zone or (current is not None and current - values[target] < s.zone_min_advantage):
             self._move_target, self._move_count = None, 0
-            return
+            return None
 
         if target == self._move_target:
             self._move_count += 1
         else:
             self._move_target, self._move_count = target, 1
         if self._move_count < s.confirmations:
-            return
+            return None
         now = self._clock()
         if self._last_move is not None and now - self._last_move < s.zone_cooldown_s:
-            return  # cooldown: try again at the next check
+            return None  # cooldown: try again at the next check
 
-        if self._move(target):
-            log.info("moved %s: %s -> %s", LARGE_MODEL, self._zone, target)
-            self._zone, self._last_move = target, now
-            self._move_target, self._move_count = None, 0
-            self._c_switches.inc()
+        if not self._move(target):
+            return None
+        log.info("moved %s: %s -> %s", LARGE_MODEL, self._zone, target)
+        self._zone, self._last_move = target, now
+        self._move_target, self._move_count = None, 0
+        self._c_switches.inc()
+        return target
 
     # ---------------------------------------------------------- scaler
     def _post(self, path: str, body: dict) -> httpx.Response | None:
