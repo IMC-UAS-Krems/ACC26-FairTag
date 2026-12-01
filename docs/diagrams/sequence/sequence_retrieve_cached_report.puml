@@ -1,0 +1,34 @@
+@startuml sequence_retrieve_cached_report
+title Retrieve cached report (UC3)
+autonumber
+
+actor "Brand analyst" as Analyst
+participant "API\n(FastAPI)" as API
+participant "Orchestrator" as Main
+database "FairTag DB\n(PostgreSQL)" as DB
+
+Analyst -> API : GET /audits/{audit_id}/report + API key
+activate API
+API -> Main : get_report(audit_id)
+activate Main
+Main -> DB : get(audit_id)
+DB --> Main : audit or None
+
+alt unknown audit, or another brand's audit
+    Main --> API : not found
+    API --> Analyst : 404
+else status report_pending
+    Main --> API : audit without report
+    API --> Analyst : 202 score + "report pending"
+else status complete
+    Main --> API : audit with report
+    API --> Analyst : 200 score + full report
+end
+deactivate Main
+deactivate API
+
+note over Main, DB
+  Only a database read: no carbon check, no LLM, no scoring.
+  This is the cheap path that ADR-004 relies on (SLO S2: p95 < 2 s).
+end note
+@enduml

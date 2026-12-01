@@ -1,0 +1,116 @@
+@startuml domain_model
+!pragma layout smetana
+title Domain model of the data and AI part (fairtag.domain, interfaces, scoring, storage)
+hide empty members
+skinparam classAttributeIconSize 0
+
+enum Gender {
+  WOMEN
+  MEN
+}
+enum ModelTier {
+  LARGE
+  SMALL
+}
+enum AuditStatus {
+  COMPLETE
+  REPORT_PENDING
+}
+
+class Product <<frozen>> {
+  product_id : str
+  brand_id : str
+  name : str
+  category : str
+  gender : Gender
+  price : float
+  materials : dict[str, float]
+  description : str
+}
+class Pair <<frozen>> {
+  confidence : float
+  reason : str
+}
+class MatchResult <<frozen>> {
+  model_tier : ModelTier
+  model_name : str
+  duration_s : float
+  steps : tuple[str]
+}
+class CatalogueScore <<frozen>> {
+  brand_id : str
+  score : float [0..1]
+  pair_count : int
+  scoring_version : int
+  to_dict() : dict
+}
+class CategoryScore <<frozen>> {
+  category : str
+  score : float
+  mean_gap_pct : float
+}
+class PairScore <<frozen>> {
+  gap_pct : float
+  score : float
+  fair_price_w : float
+}
+class BrandInfo <<frozen>> {
+  brand_id : str
+  catalogue_version : str
+  product_count : int
+  imported_at : datetime
+}
+class AuditRecord <<frozen>> {
+  audit_id : str
+  brand_id : str
+  catalogue_version : str
+  status : AuditStatus
+  created_at : datetime
+  model_tier : ModelTier
+  result : dict
+  report : dict [0..1]
+}
+
+Pair --> "1" Product : women
+Pair --> "1" Product : men
+MatchResult *-- "0..*" Pair
+CatalogueScore *-- "0..*" CategoryScore
+CatalogueScore *-- "0..*" PairScore
+AuditRecord ..> CatalogueScore : result = to_dict()
+
+interface CatalogueStore {
+  load_products(brand_id) : list[Product]
+  catalogue_version(brand_id) : str
+  brand_info(brand_id) : BrandInfo
+}
+interface Matcher {
+  match(products, tier : ModelTier) : MatchResult
+}
+interface ReportStore {
+  find_latest(brand_id, version) : AuditRecord [0..1]
+  find_complete(brand_id, version) : AuditRecord [0..1]
+  save_audit(...) : str
+  get(audit_id) : AuditRecord [0..1]
+  list_pending(limit) : list[AuditRecord]
+  list_for_brand(brand_id, limit) : list[AuditRecord]
+  save_report(audit_id, report)
+  pending_stats(now) : (int, float)
+}
+
+class SqlCatalogueStore {
+  replace_catalogue(brand_id, products) : str
+}
+class SqlReportStore
+class MatchingAgent
+class Database <<PostgreSQL / SQLite>>
+
+SqlCatalogueStore ..|> CatalogueStore
+SqlReportStore ..|> ReportStore
+MatchingAgent ..|> Matcher
+SqlCatalogueStore --> Database
+SqlReportStore --> Database
+
+CatalogueStore ..> Product : returns
+ReportStore ..> AuditRecord : returns
+Matcher ..> MatchResult : returns
+@enduml
