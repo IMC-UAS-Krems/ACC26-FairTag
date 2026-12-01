@@ -39,6 +39,7 @@ class AuditStatus(StrEnum):
 
     COMPLETE = "complete"  # score and full report are stored
     REPORT_PENDING = "report_pending"  # score stored, full report waits for a greener grid
+    FAILED = "failed"  # score stored, the report failed MAX_REPORT_ATTEMPTS times: no more retries
 
 
 @dataclass(frozen=True)
