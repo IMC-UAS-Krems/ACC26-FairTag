@@ -34,8 +34,11 @@ class ReportGenerator(Protocol):
         loading), it falls back to the small model, like the matching agent does;
         the report says which model was really used.
 
-        Raises fairtag.matching.LLMError if no model answers (not even the small
-        one), and ValueError if the saved result is missing fields. The report
+        If no model answers (not even the small one), the charts are still built
+        and the comments use a fixed fallback text (comment_model "none (fallback)"),
+        so the report is never lost because of the LLM.
+
+        Raises ValueError if the saved result is missing fields. The report
         CronJob catches every exception, counts it in fairtag_report_failures_total
         and leaves the report pending.
         """

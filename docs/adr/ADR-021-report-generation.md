@@ -11,7 +11,7 @@ Besides the score, a brand should get a full report: charts per product type, th
 
 1. **Grafana dashboards as the report.** No extra code, but Grafana is made for system monitoring, not for one report per brand.
 2. **Static images with matplotlib.** Simple and small files, but the charts are not interactive.
-3. **Interactive charts with Plotly, saved as HTML and JSON.** Charts can be explored (zoom, hover) and shown directly in Streamlit.
+3. **Interactive charts with Plotly, saved as JSON.** Charts can be explored (zoom, hover) and shown directly in Streamlit.
 4. **PDF report.** Easy to send, but harder to build and not interactive.
 
 ## Decision
@@ -41,7 +41,7 @@ The report only analyses and explains. It does not suggest new prices (scope of 
 - The comments make the charts easier to understand for the brand.
 
 **Disadvantages**
-- HTML reports are bigger than static images.
+- Plotly charts saved as JSON are bigger than static images.
 - The format depends on the score/pair JSON from the data and AI part, so we have to agree on it early.
 - The LLM comments add one more LLM call per chart, and each comment has to be checked before it is saved.
 
@@ -55,3 +55,4 @@ Reports are created only once per audit and only in GREEN (or after 24 h in the 
 - The energy and CO₂ of each report generation are estimated (power × time × intensity) and saved in the report (ADR-019).
 - The LLM comments follow the same model tier as the matching (ADR-002).
 - The prompt for the comments must say clearly: explain the findings, no price suggestions.
+- If no LLM answers (not even the small model), `generate()` still builds the charts and uses a fixed fallback text for the comments, so the report is never lost.
