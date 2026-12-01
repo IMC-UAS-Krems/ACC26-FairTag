@@ -5,7 +5,7 @@ from fairtag.domain import AuditRecord, AuditStatus, Gender, MatchResult, ModelT
 
 
 def test_enum_values_match_the_api():
-    assert [s.value for s in AuditStatus] == ["complete", "report_pending"]
+    assert [s.value for s in AuditStatus] == ["complete", "report_pending", "failed"]
     assert [t.value for t in ModelTier] == ["large", "small"]
     assert [g.value for g in Gender] == ["women", "men"]
 
@@ -22,8 +22,16 @@ def test_records_have_safe_defaults():
 
 
 def test_interfaces_define_the_agreed_methods():
-    assert {"load_products", "catalogue_version"} <= set(dir(interfaces.CatalogueStore))
+    assert {"load_products", "catalogue_version", "brand_info"} <= set(dir(interfaces.CatalogueStore))
     assert "match" in dir(interfaces.Matcher)
-    assert {"find_complete", "save_audit", "get", "list_pending", "save_report", "pending_stats"} <= set(
-        dir(interfaces.ReportStore)
-    )
+    assert {
+        "find_latest",
+        "find_complete",
+        "save_audit",
+        "get",
+        "list_pending",
+        "list_for_brand",
+        "save_report",
+        "record_failure",
+        "pending_stats",
+    } <= set(dir(interfaces.ReportStore))

@@ -1,100 +1,78 @@
 @startuml sequence_diagram1
-title Request audit report
+title Analyse brand (UC1)
 autonumber
+skinparam shadowing false
 
-actor Analyst
-participant "FastAPI" as API
-participant "Main Orchestrator" as Main
-database "Reports DB" as Reports
-database "Brand Catalogues" as Catalogues
+actor "Brand analyst" as Analyst
+participant "API\n(FastAPI)" as API
+participant "Orchestrator" as Main
+database "FairTag DB\n(PostgreSQL)" as DB
 participant "Carbon Controller" as Carbon
-participant "LLM Orchestrator" as LLMOrch
-participant "Matching Pairs Agent" as Matcher
-participant "LLM Model Router" as ModelRouter
+participant "Matching agent\n(FairTag Matchmaker)" as Matcher
 participant "LLM large\n(Ollama)" as LLMLarge
 participant "LLM small\n(Ollama)" as LLMSmall
-participant "Material weights\n(config file)" as Weights
-participant "Score Calculator" as Calculator
-participant "Report Insights Generator" as Insights
-participant "Report Generator" as ReportGen
+participant "Scoring\n(+ material weights config)" as Scoring
+participant "Report generator" as ReportGen
 
-Analyst -> API : Request analysis(brandName) + API key
-API -> API : Check API key
-API -> Main : analyseBrand(brandName)
-
-Main -> Reports : Check for completed analysis
-Reports --> Main : Existing analysis/status
-
-alt Completed report exists
-    Main --> API : Return cached result
-    API --> Analyst : Existing score and report
-else No completed report exists
-    Main -> Carbon : GET /carbon/tier
-    note right of Carbon
-      The controller polls the grid signal
-      every 5 min and keeps the current level,
-      so this call is answered immediately.
-    end note
-    Carbon --> Main : tier (large / small) + level
-
-    Main -> Catalogues : Load brand catalogue
-    Catalogues --> Main : Product data
-
-    alt GREEN (tier large): full-report mode
-        Main -> LLMOrch : Match products (tier = large)
-        LLMOrch -> Matcher : Find comparable product pairs
-        Matcher -> ModelRouter : Request inference
-        ModelRouter -> LLMLarge : Full-model inference
-        LLMLarge --> ModelRouter : Matching response
-        ModelRouter --> Matcher : Model output
-        Matcher --> LLMOrch : Validated matching pairs
-        LLMOrch --> Main : Matching pairs
-
-        Main -> Weights : Material values
-        Weights --> Main : linen 9, cotton 6, ...
-
-        Main -> Calculator : Calculate score(pairs, weights)
-        Calculator --> Main : Score and statistics
-
-        Main -> LLMOrch : Generate findings from results
-        LLMOrch -> Insights : Explain findings and suggest improvements
-        Insights -> ModelRouter : Request report-insight inference
-        ModelRouter -> LLMLarge : Generate findings
-        LLMLarge --> ModelRouter : Findings text
-        ModelRouter --> Insights : Generated text
-        Insights --> LLMOrch : Findings and suggestions
-        LLMOrch --> Main : Validated report insights
-
-        Main -> ReportGen : Create graphs and full report
-        ReportGen --> Main : Report file and graph references
-
-        Main -> Reports : Save score, results and completed report
-        Reports --> Main : Save confirmation
-
-        Main --> API : Score and full report
-        API --> Analyst : Full analysis result
-
-    else AMBER / RED (tier small): score-only mode
-        Main -> LLMOrch : Match products (tier = small)
-        LLMOrch -> Matcher : Find comparable product pairs
-        Matcher -> ModelRouter : Request inference
-        ModelRouter -> LLMSmall : Efficient-model inference
-        LLMSmall --> ModelRouter : Matching response
-        ModelRouter --> Matcher : Model output
-        Matcher --> LLMOrch : Validated matching pairs
-        LLMOrch --> Main : Matching pairs
-
-        Main -> Weights : Material values
-        Weights --> Main : linen 9, cotton 6, ...
-
-        Main -> Calculator : Calculate score(pairs, weights)
-        Calculator --> Main : Score and statistics
-
-        Main -> Reports : Save score, intermediate results,\nand mark full report PENDING
-        Reports --> Main : Save confirmation
-
-        Main --> API : Score and analysis ID
-        API --> Analyst : Score only (report pending)
-    end
+Analyst -> API : POST /audits + API key (the key gives the brand)
+activate API
+break missing or unknown API key
+    API --> Analyst : 401 not authorised
 end
+API -> Main : analyse_brand(brand_id)
+activate Main
+
+Main -> DB : catalogue_version(brand_id)
+DB --> Main : version (stored at import)
+Main -> DB : find_latest(brand_id, version)
+DB --> Main : newest complete audit, else newest pending, else None
+
+alt cache hit (ADR-004)
+    Main --> API : stored audit
+    API --> Analyst : 200 score + report, or 202 score + "pending" (no LLM call)
+else cache miss
+    Main -> Carbon : GET /carbon/status
+    Carbon --> Main : tier (large / small) + level
+    Main -> DB : load_products(brand_id)
+    DB --> Main : products
+
+    Main -> Matcher : match(products, tier)
+    activate Matcher
+    note right of Matcher
+      group -> shortlist -> judge -> validate (ADR-005).
+      Prices and materials are not sent to the LLM.
+    end note
+    alt tier large
+        Matcher -> LLMLarge : POST /api/chat (JSON answer)
+        LLMLarge --> Matcher : pairs
+    else tier small, or large switched off (RED)
+        Matcher -> LLMSmall : POST /api/chat (JSON answer)
+        LLMSmall --> Matcher : pairs
+    end
+    Matcher --> Main : MatchResult (pairs, model used, steps)
+    deactivate Matcher
+
+    Main -> Scoring : score_catalogue(brand_id, pairs)
+    Scoring --> Main : CatalogueScore (same pairs, same score: N1)
+
+    alt GREEN: full report now
+        Main -> ReportGen : build report(score)
+        ReportGen --> Main : report
+        Main -> DB : save_audit(..., COMPLETE, report)
+    else AMBER / RED: report later (ADR-003)
+        Main -> DB : save_audit(..., REPORT_PENDING)
+        note right of DB : the report CronJob finishes it\non a greener grid (sequence 2)
+    end
+    DB --> Main : audit_id
+    Main --> API : audit
+    API --> Analyst : 200 score + report, or 202 score + "pending"
+end
+note over Main, ReportGen
+  The report generator adds one short LLM comment
+  per chart, with the same tier (ADR-021).
+  If the full report fails, the audit is saved
+  as report pending and the CronJob retries it.
+end note
+deactivate Main
+deactivate API
 @enduml

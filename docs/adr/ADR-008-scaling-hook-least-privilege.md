@@ -1,7 +1,8 @@
 # ADR-008: Separate scaling hook with least-privilege RBAC
 
-- **Status:** Proposed (to align with ADR-002, see Consequences)
+- **Status:** Accepted
 - **Date:** 23.11.2026
+- **Implementation (28.11.2026):** Done. `services/scaler`, RBAC in `charts/fairtag/templates/scaler.yaml`, tests in `tests/test_scaler.py`. The Carbon Controller calls it (`services/carbon`, ADR-002).
 
 ## Context
 
@@ -40,5 +41,5 @@ Switching the large model off on RED removes its idle energy completely. The sca
 
 ## Consequences
 
-- **Has to be aligned with Jessica:** ADR-002 and `carbon-design.md` still say "the Carbon Controller needs permission in Kubernetes to scale the large model". With this ADR, the controller calls `POST /scale` instead and needs no Kubernetes permissions.
+- The Carbon Controller needs no Kubernetes permissions: it calls `POST /scale` (ADR-002 was updated accordingly).
 - **Zone switch (carbon-design.md, section 5):** the same hook also moves `llm-large` between zones with `POST /move` (permission to `patch` that one deployment, only when zones are enabled). The infrastructure for this (multi-node minikube, per-zone model cache) is described in ADR-016.

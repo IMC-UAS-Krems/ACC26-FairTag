@@ -1,7 +1,8 @@
 # ADR-013: Monitoring with Prometheus and Grafana, provisioned from the repository
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 23.11.2026
+- **Implementation (30.11.2026):** Done: Prometheus and Grafana in the chart, the system-health dashboard, 6 alert rules and the report-queue metrics (#7), the carbon dashboard (`carbon.json`, #19) and the AI dashboard (`ai.json`, #12). Not yet: the API's `/metrics` does not expose the report-queue metrics yet.
 
 ## Context
 
@@ -43,5 +44,7 @@ One scrape every 5 s for a few targets is a very small load. The dashboards make
 
 ## Consequences
 
-- Metric names are a team interface: `fairtag_http_requests_total`, `fairtag_http_request_duration_seconds`, `carbon_intensity_gco2_per_kwh`, `carbon_level`, `fairtag_scaler_desired_replicas`. Still open: `fairtag_pending_reports` and `fairtag_oldest_pending_report_age_seconds` (needed by two alerts).
+- Metric names are a team interface: `fairtag_http_requests_total`, `fairtag_http_request_duration_seconds`, `carbon_intensity_gco2_per_kwh`, `carbon_level`, `carbon_zone_switches_total`, `fairtag_scaler_desired_replicas`, `fairtag_scale_requests_total`, `fairtag_scaler_zone`. `fairtag_pending_reports` and `fairtag_oldest_pending_report_age_seconds` (needed by two alerts) are set by `reports.update_queue_metrics` (#7) and will be exposed by the API's `/metrics` (not yet: until then the two alerts have no data).
+- The `path` label of the HTTP metrics is the route template (`/audits/{audit_id}`), or `unmatched` for unknown URLs, so audit ids and scanners cannot create one time series per URL.
+- Planned: `fairtag_failed_reports`, a gauge with the number of reports that failed N times, computed from the attempts stored in the ReportStore and exposed by the API's `/metrics`. The report CronJob pod is short-lived and never scraped, so its own counters would be lost.
 - The "Monitoring alert" sequence diagram shows the flow from scrape to alert to resolution.

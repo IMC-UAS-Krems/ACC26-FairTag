@@ -1,7 +1,7 @@
 # ADR-017: Electricity Maps as carbon signal with a simulated signal as fallback
 
-- **Status:** Proposed
-- **Date:** XX.XX.2026
+- **Status:** Accepted
+- **Date:** 25.11.2026
 
 ## Context
 

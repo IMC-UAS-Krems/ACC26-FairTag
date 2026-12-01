@@ -19,7 +19,7 @@ Fashion brands sell many basic items in both women's and men's versions, such as
 
 We are building **FairTag**, a tool that helps fashion brands audit their own pricing. The system accesses brand catalogues, reads the product descriptions, automatically finds basic items that are sold in both a women's and a men's version, and compares their prices and material compositions.
 
-For each pair, each product type and the whole catalogue, it calculates a pricing-equity score, based on different "weights" assigned to each material. The system is developed and tested on synthetic catalogues, because scraping real fashion websites is usually not allowed. To reduce its carbon footprint, it is carbon-aware: when the electricity grid is carbon-intensive, it switches to a different LLM model and only returns the score, queuing the full report for when the energy is greener.
+For each pair, each product type and the whole catalogue, it calculates a pricing-equity score, based on different "weights" assigned to each material. The system is tested on real product data collected by hand from shop websites, plus synthetic catalogues generated from it. To reduce its carbon footprint, it is carbon-aware: when the electricity grid is carbon-intensive, it switches to a different LLM model and only returns the score, queuing the full report for when the energy is greener.
 
 ### Scoring method example
 
@@ -43,7 +43,7 @@ The pricing-equity score compares each women's product with its men's counterpar
 
 | ID | Requirement | Description |
 |---|---|---|
-| F1 | Data Ingestion | Parse synthetic brand CSV catalogues (products, prices, materials, gender). |
+| F1 | Data Ingestion | Parse brand catalogues in their own format (products, prices, materials, gender) and load them into the database. |
 | F2 | Garment Matching | Automatically pair equivalent M/F basic items using the LLM Matching Agent. |
 | F3 | Equity Scoring | Compute weighted pricing and material equity scores per pair, category, and catalogue. |
 | F4 | Carbon Monitoring | Query real-time grid carbon intensity prior to report generation. |
@@ -86,15 +86,15 @@ Neural model size directly impacts inference energy draw. We will route requests
 
 Product catalogues contain unstructured text and can have different formats depending on the brands, but equity scores must remain transparent and repeatable. We will use an LLM Matching Agent to identify equivalent male and female garment pairs, but compute final equity scores using a fixed weighted material formula.
 
-### Preloaded Synthetic Catalogues
+### Hand-collected Product Data (updated 29.11.2026, ADR-023)
 
-Web scraping live fashion websites presents legal constraints and anti-scraping blocks. We will preload structured synthetic CSV catalogues into the database.
+Scraping scripts were blocked by the shops, so we collected real product pages by hand (Uniqlo, H&M, Bershka) and generate larger synthetic catalogues from this data. Both are loaded into the database by the ingestion step.
 
 ---
 
 ## Architecturally significant use cases
 
-### UC1: Primary Workflow
+### UC1: Analyse brand
 
 | | |
 |---|---|
@@ -102,7 +102,7 @@ Web scraping live fashion websites presents legal constraints and anti-scraping 
 | **Main flow** | Clean Energy Grid: Analyzes the catalog and returns the full report |
 | **Alternative** | Branching; High Carbon Grid = safes the score & queues the processing |
 
-### UC2: Process Queued Reports
+### UC2: Process pending reports
 
 | | |
 |---|---|
@@ -110,7 +110,7 @@ Web scraping live fashion websites presents legal constraints and anti-scraping 
 | **Main flow** | Checks for pending reports > process them when the energy is clean |
 | **Significant** | Higher control about the energy usage |
 
-### UC3: Retrieve already processed results
+### UC3: View audit or report
 
 | | |
 |---|---|

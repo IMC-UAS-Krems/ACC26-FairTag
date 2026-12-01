@@ -11,6 +11,7 @@ model (carbon-design.md).
 import logging
 import sys
 from contextlib import nullcontext
+from dataclasses import dataclass
 
 import httpx
 
@@ -23,11 +24,24 @@ log = logging.getLogger("fairtag.worker")
 LEVELS = {"GREEN", "AMBER", "RED"}  # the levels GET /carbon/status can answer
 
 
-def carbon_signal(settings: Settings, client: httpx.Client) -> tuple[bool, ModelTier]:
-    """Ask the Carbon Controller once (`GET /carbon/status`) and derive both answers from its level.
+@dataclass(frozen=True)
+class CarbonSignal:
+    """Everything the report run needs from one GET /carbon/status."""
+
+    queue_allowed: bool
+    tier: ModelTier
+    intensity: float | None  # gCO2/kWh for the CO2 estimate (ADR-019); None if unknown
+
+
+FAIL_OPEN = CarbonSignal(False, ModelTier.SMALL, None)  # treated as AMBER (carbon-design.md)
+
+
+def carbon_signal(settings: Settings, client: httpx.Client) -> CarbonSignal:
+    """Ask the Carbon Controller once (`GET /carbon/status`) and derive every answer from it.
 
     GREEN        -> queue allowed, large model
     AMBER / RED  -> queue waits (only the 24 h rule), small model
+    The intensity comes from the same answer, for the CO2 estimate.
     If the controller cannot be reached or gives an unexpected answer, we use
     AMBER: this matches the fail-open rule in carbon-design.md.
     """
@@ -37,15 +51,24 @@ def carbon_signal(settings: Settings, client: httpx.Client) -> tuple[bool, Model
         answer = resp.json()
     except (httpx.HTTPError, ValueError) as exc:
         log.warning("carbon controller unreachable (%s); treating as AMBER, queue stays", exc)
-        return False, ModelTier.SMALL
+        return FAIL_OPEN
     level = answer.get("level") if isinstance(answer, dict) else None
     if level not in LEVELS:
         log.warning("unexpected answer from the carbon controller: %r; treating as AMBER", answer)
-        return False, ModelTier.SMALL
-    log.info("carbon level %s", level)
+        return FAIL_OPEN
+    intensity = _intensity(answer.get("intensity"))
+    log.info("carbon level %s, intensity %s gCO2/kWh", level, intensity)
     if level == "GREEN":
-        return True, ModelTier.LARGE
-    return False, ModelTier.SMALL
+        return CarbonSignal(True, ModelTier.LARGE, intensity)
+    return CarbonSignal(False, ModelTier.SMALL, intensity)
+
+
+def _intensity(value: object) -> float | None:
+    """The intensity as a number >= 0, or None: a bad value only loses the CO2 estimate, not the run."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        log.warning("no usable carbon intensity in the answer: %r; CO2 is not estimated", value)
+        return None
+    return float(value)
 
 
 def build_orchestrator(settings: Settings) -> Orchestrator | None:
@@ -68,8 +91,10 @@ def main(
         return 0
     # Our own client is closed at the end; a client passed in (tests) stays open.
     with nullcontext(client) if client else httpx.Client(timeout=settings.http_timeout_s) as carbon:
-        allowed, tier = carbon_signal(settings, carbon)
-    processed = orchestrator.process_pending_reports(queue_allowed=allowed, tier=tier)
+        signal = carbon_signal(settings, carbon)
+    processed = orchestrator.process_pending_reports(
+        queue_allowed=signal.queue_allowed, tier=signal.tier, intensity=signal.intensity
+    )
     log.info("processed %d pending report(s)", processed)
     return 0
 

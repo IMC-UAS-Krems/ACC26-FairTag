@@ -16,3 +16,9 @@ materials:
   polyester: 3
   acrylic: 2
   elastane: 2
+  # Added 29.11 for the real Uniqlo data (Irena). Proposed values, to confirm with the team:
+  cashmere: 9           # natural animal fibre, like wool but finer
+  lyocell: 6            # cellulose fibre close to cotton in comfort and durability
+  modal: 5              # improved viscose
+  polyamide: 4          # nylon: synthetic, but more durable than polyester
+  elastomultiester: 3   # polyester-based stretch fibre

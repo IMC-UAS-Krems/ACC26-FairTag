@@ -1,6 +1,6 @@
 # ADR-006: Preloaded synthetic catalogues
 
-- **Status:** Accepted (Checkpoint 1)
+- **Status:** Superseded by [ADR-023](ADR-023-collected-product-data.md) (29.11.2026): the data is now collected by hand from real shop pages.
 - **Date:** 31.10.2026
 
 ## Context
