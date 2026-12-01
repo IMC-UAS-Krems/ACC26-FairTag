@@ -39,7 +39,7 @@ We use option 5 (after Ivan's feedback).
 
 **Advantages**
 - No dependency conflict: the services stay as they are.
-- Every audit and report has a CO₂ value, and it uses the real intensity of that moment and zone.
+- Every report (and, once wired, every audit) has a CO₂ value, and it uses the real intensity of that moment and zone.
 - Idle and switching energy is not forgotten.
 - The formula is simple, so everyone in the team can explain and check it.
 
@@ -55,7 +55,7 @@ Without numbers, we could only claim that the system saves CO₂. With this appr
 
 ## Consequences
 
-- `fairtag.energy.measure()` wraps every report in the report CronJob, and every audit in `analyse_brand()` (owner: Lucía).
+- `fairtag.energy.measure()` wraps every report in the report CronJob. Wrapping every audit in `analyse_brand()` is planned (owner: Lucía).
 - The Carbon Controller provides the intensity and the metrics for the idle estimate.
 - The SLO test report has a table with the CO₂ results, clearly marked as estimated, and a section with the limits of the estimate.
 - An infrastructure-level estimate with Kepler (stretch goal in the infrastructure part) could later be compared with our numbers.
