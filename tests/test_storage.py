@@ -218,6 +218,42 @@ def test_save_report_for_unknown_audit_raises_key_error():
         reports.save_report("nope", {})
 
 
+def test_a_report_that_keeps_failing_becomes_failed_and_leaves_the_queue():
+    _, reports, _ = build_stores()
+    stuck = reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)
+    later = reports.save_audit("b", "v2", RESULT, build_match(), AuditStatus.REPORT_PENDING)
+    for attempt in range(1, storage.MAX_REPORT_ATTEMPTS):
+        assert reports.record_failure(stuck, f"timeout {attempt}") is AuditStatus.REPORT_PENDING
+        assert reports.list_pending()[0].audit_id == stuck  # still first in line while retries are left
+    assert reports.record_failure(stuck, "x" * 1000) is AuditStatus.FAILED
+    assert [a.audit_id for a in reports.list_pending()] == [later]
+    failed = reports.get(stuck)
+    assert failed.extra["report_attempts"] == storage.MAX_REPORT_ATTEMPTS
+    assert failed.extra["last_error"] == "x" * storage.ERROR_TEXT_LIMIT
+    assert failed.extra["model_name"]  # the matching details are kept
+    assert failed.result == RESULT  # the score is still valid
+
+
+def test_failed_audits_do_not_count_as_pending_for_the_alert():
+    _, reports, _ = build_stores()
+    old = reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)  # at T0
+    for _ in range(storage.MAX_REPORT_ATTEMPTS):
+        reports.record_failure(old, "boom")
+    reports.save_audit("b", "v2", RESULT, build_match(), AuditStatus.REPORT_PENDING)  # at T0 + 1 min
+    now = T0 + timedelta(hours=30)
+    # only the newer audit counts; the failed one (30 h old) would trigger PendingReportTooOld
+    assert reports.pending_stats(now) == (1, (timedelta(hours=30) - timedelta(minutes=1)).total_seconds())
+
+
+def test_record_failure_needs_a_pending_audit():
+    _, reports, _ = build_stores()
+    done = reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.COMPLETE, report={})
+    with pytest.raises(KeyError, match="nope"):
+        reports.record_failure("nope", "boom")
+    with pytest.raises(StorageError, match="complete"):
+        reports.record_failure(done, "boom")
+
+
 def test_pending_stats_count_and_age_of_the_oldest():
     _, reports, _ = build_stores()
     assert reports.pending_stats(T0) == (0, 0.0)

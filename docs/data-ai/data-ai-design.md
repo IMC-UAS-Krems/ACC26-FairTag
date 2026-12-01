@@ -73,7 +73,7 @@ The orchestrator gets these objects through its constructor (`orchestrator.py`).
 | `catalogues` | `CatalogueStore` | `load_products(brand_id) -> list[Product]`, `catalogue_version(brand_id) -> str` (cache key, stored at import), `brand_info(brand_id) -> BrandInfo` (GET /brands) |
 | `matcher` | `Matcher` | `match(products, tier) -> MatchResult`; falls back to the small model when `llm-large` is off, `MatchResult.model_tier` says which one was used |
 | `scorer` | function | `score_catalogue(brand_id, pairs) -> CatalogueScore`, `.to_dict()` for storage and JSON |
-| `reports` | `ReportStore` | `find_latest(brand_id, version)` (cache: newest complete, else newest pending), `find_complete(brand_id, version)`, `save_audit(...) -> audit_id`, `get(audit_id)`, `list_pending(limit)`, `list_for_brand(brand_id, limit)` (GET /audits, newest first), `save_report(audit_id, report)`, `pending_stats(now) -> (count, oldest_age_s)` |
+| `reports` | `ReportStore` | `find_latest(brand_id, version)` (cache: newest complete, else newest pending), `find_complete(brand_id, version)`, `save_audit(...) -> audit_id`, `get(audit_id)`, `list_pending(limit)`, `list_for_brand(brand_id, limit)` (GET /audits, newest first), `save_report(audit_id, report)`, `record_failure(audit_id, error) -> status` (FAILED after 3 attempts), `pending_stats(now) -> (count, oldest_age_s)` (pending only) |
 
 `pending_stats()` gives the numbers for `fairtag_pending_reports` and `fairtag_oldest_pending_report_age_seconds`, so the report store (database) is the natural place for these two metrics.
 

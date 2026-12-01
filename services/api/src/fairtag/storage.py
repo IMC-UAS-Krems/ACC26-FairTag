@@ -74,6 +74,10 @@ SCHEMA = (
 AUDIT_COLUMNS = "audit_id, brand_id, catalogue_version, status, created_at, model_tier, result, report, extra"
 NAMED_PARAM = re.compile(r"(?<!:):(\w+)")  # ":brand_id" in the SQL below
 # Any fixed number works; all replicas must use the same one. The lock is released at commit.
+# A report that fails this often will fail again (bad data, a bug): stop retrying it, so it
+# does not block the front of the queue forever. 3 leaves room for a timeout or a restart.
+MAX_REPORT_ATTEMPTS = 3
+ERROR_TEXT_LIMIT = 500  # characters of the last error kept in `extra` for debugging
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(4242)"
 
 CACHE_LOOKUPS = Counter("fairtag_cache_lookups_total", "Audit cache lookups before matching", ["result"])
@@ -339,7 +343,32 @@ class SqlReportStore:
         if changed == 0:
             raise KeyError(f"unknown audit {audit_id!r}")
 
+    def record_failure(self, audit_id: str, error: str) -> AuditStatus:
+        """Count a failed report attempt; after MAX_REPORT_ATTEMPTS the audit becomes FAILED.
+
+        Returns the new status. The attempt count and the last error are kept in `extra`
+        (no schema change). A FAILED audit leaves list_pending() and pending_stats(); its
+        score stays valid and is still returned.
+        """
+        audit = self.get(audit_id)
+        if audit is None:
+            raise KeyError(f"unknown audit {audit_id!r}")
+        if audit.status is not AuditStatus.REPORT_PENDING:
+            raise StorageError(f"audit {audit_id!r} is {audit.status.value}, not report_pending")
+        attempts = int(audit.extra.get("report_attempts", 0)) + 1
+        status = AuditStatus.FAILED if attempts >= MAX_REPORT_ATTEMPTS else AuditStatus.REPORT_PENDING
+        extra = {**audit.extra, "report_attempts": attempts, "last_error": error[:ERROR_TEXT_LIMIT]}
+        self._db.run(
+            "UPDATE audits SET status = :status, extra = :extra WHERE audit_id = :audit_id AND status = :pending",
+            status=status.value,
+            extra=json.dumps(extra),
+            audit_id=audit_id,
+            pending=AuditStatus.REPORT_PENDING.value,
+        )
+        return status
+
     def pending_stats(self, now: datetime) -> tuple[int, float]:
+        """Only REPORT_PENDING audits: FAILED ones must not keep the PendingReportTooOld alert firing."""
         [(count, oldest)] = self._db.fetch(
             "SELECT COUNT(*), MIN(created_at) FROM audits WHERE status = :status",
             status=AuditStatus.REPORT_PENDING.value,

@@ -1,7 +1,7 @@
 # ADR-018: Zone switch – move the large model to the greenest zone
 
-- **Status:** Proposed
-- **Date:** XX.XX.2026
+- **Status:** Accepted
+- **Date:** 25.11.2026
 
 ## Context
 

@@ -39,4 +39,5 @@ No second database server to run.
 
 - The component and sequence diagrams show one database, "FairTag DB (PostgreSQL)".
 - The API image needs the `psycopg` driver (`services/api/requirements.txt`).
+- **Failed reports:** `ReportStore.record_failure(audit_id, error)` counts failed report attempts in the audit's `extra` field (no schema change). After 3 attempts the audit gets the status `failed`: it leaves `list_pending()`, so it no longer blocks the front of the queue, and `pending_stats()` ignores it, so the `PendingReportTooOld` alert does not fire because of it. Its score stays valid; `find_latest()` still returns it, so the same catalogue version is not matched again. A failed report is only retried after a new catalogue import (new version).
 - A database created before the `catalogues` table existed must be seeded again (`python -m fairtag.ingestion data/raw/<brand>`), so each brand gets its version row.

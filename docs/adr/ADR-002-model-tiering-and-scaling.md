@@ -1,11 +1,11 @@
 # ADR-002: Model tiering and scaling of the large model
 
-- **Status:** Proposed
-- **Date:** XX.XX.2026
+- **Status:** Accepted
+- **Date:** 21.11.2026
 
 ## Context
 
-FairTag uses an LLM to find matching women's and men's products. A large model finds the pairs more reliably, but it needs much more energy than a small model. Even when it is not used, a loaded model takes memory and uses some energy. We want to use the large model only when the electricity is clean (see ADR-001).
+FairTag uses an LLM to find matching women's and men's products and to write the short comments next to the report charts (ADR-021). A large model finds the pairs more reliably, but it needs much more energy than a small model. Even when it is not used, a loaded model takes memory and uses some energy. We want to use the large model only when the electricity is clean (see ADR-001).
 
 ## Options
 
@@ -19,7 +19,7 @@ We use option 3.
 
 - **GREEN:** the orchestrator uses the large model. The large model runs with 1 replica.
 - **AMBER:** the orchestrator uses the small model. The large model keeps running with 1 replica, so it is ready when the electricity gets clean again.
-- **RED:** the orchestrator uses the small model. The Carbon Controller scales the large model down to 0 replicas, so it is switched off completely.
+- **RED:** the orchestrator uses the small model. The Carbon Controller asks the Scaler (`POST /scale`, ADR-008) to scale the large model down to 0 replicas, so it is switched off completely.
 
 The small model always runs with 1 replica, because the system has to keep working in every level.
 
@@ -46,4 +46,4 @@ Less energy per analysis in AMBER and RED, and no idle energy for the large mode
 - The small model must reach an F1 of at least 0.90, the large model at least 0.95 (SLO S5).
 - After the level changes, the system must be reconfigured within 15 minutes (SLO S6).
 - The Carbon Controller does not need rights in Kubernetes itself. Only the Scaler may change llm-large (ADR-008).
-- The score itself is always calculated with the same fixed formula, only the matching depends on the model.
+- The score itself is always calculated with the same fixed formula. Only the matching and the chart comments in the report depend on the model (ADR-021).

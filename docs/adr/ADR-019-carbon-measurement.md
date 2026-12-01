@@ -1,7 +1,7 @@
 # ADR-019: Measuring energy and CO₂ with CodeCarbon plus estimation
 
-- **Status:** Proposed
-- **Date:** XX.XX.2026
+- **Status:** Accepted
+- **Date:** 25.11.2026
 
 ## Context
 
