@@ -22,8 +22,15 @@ def test_records_have_safe_defaults():
 
 
 def test_interfaces_define_the_agreed_methods():
-    assert {"load_products", "catalogue_version"} <= set(dir(interfaces.CatalogueStore))
+    assert {"load_products", "catalogue_version", "brand_info"} <= set(dir(interfaces.CatalogueStore))
     assert "match" in dir(interfaces.Matcher)
-    assert {"find_latest", "find_complete", "save_audit", "get", "list_pending", "save_report", "pending_stats"} <= set(
-        dir(interfaces.ReportStore)
-    )
+    assert {
+        "find_latest",
+        "find_complete",
+        "save_audit",
+        "get",
+        "list_pending",
+        "list_for_brand",
+        "save_report",
+        "pending_stats",
+    } <= set(dir(interfaces.ReportStore))

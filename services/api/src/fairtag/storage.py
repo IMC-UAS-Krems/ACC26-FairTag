@@ -40,7 +40,7 @@ from typing import Any
 from prometheus_client import Counter, Histogram
 
 from fairtag.config import Settings
-from fairtag.domain import AuditRecord, AuditStatus, Gender, MatchResult, ModelTier, Product
+from fairtag.domain import AuditRecord, AuditStatus, BrandInfo, Gender, MatchResult, ModelTier, Product
 
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS catalogues (
@@ -223,6 +223,17 @@ class SqlCatalogueStore:
             raise KeyError(f"unknown brand {brand_id!r} (import its catalogue with fairtag.ingestion)")
         return rows[0][0]
 
+    def brand_info(self, brand_id: str) -> BrandInfo:
+        """Version, product count and import time of the brand's catalogue (GET /brands)."""
+        rows = self._db.fetch(
+            "SELECT version, product_count, imported_at FROM catalogues WHERE brand_id = :brand_id",
+            brand_id=brand_id,
+        )
+        if not rows:
+            raise KeyError(f"unknown brand {brand_id!r} (import its catalogue with fairtag.ingestion)")
+        version, count, imported_at = rows[0]
+        return BrandInfo(brand_id, version, count, datetime.fromisoformat(imported_at))
+
 
 # ------------------------------------------------------------------ audits
 class SqlReportStore:
@@ -302,6 +313,18 @@ class SqlReportStore:
         rows = self._db.fetch(
             f"SELECT {AUDIT_COLUMNS} FROM audits WHERE status = :status ORDER BY created_at, audit_id LIMIT :limit",
             status=AuditStatus.REPORT_PENDING.value,
+            limit=limit,
+        )
+        return [_audit(row) for row in rows]
+
+    def list_for_brand(self, brand_id: str, limit: int = 50) -> list[AuditRecord]:
+        """The brand's audits, newest first (GET /audits); an unknown brand simply has none."""
+        if limit < 1:
+            raise StorageError(f"limit must be at least 1, got {limit!r}")
+        rows = self._db.fetch(
+            f"SELECT {AUDIT_COLUMNS} FROM audits WHERE brand_id = :brand_id "
+            "ORDER BY created_at DESC, audit_id DESC LIMIT :limit",
+            brand_id=brand_id,
             limit=limit,
         )
         return [_audit(row) for row in rows]

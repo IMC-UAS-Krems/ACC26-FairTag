@@ -77,6 +77,17 @@ def test_version_follows_the_latest_import_and_unknown_brands_raise():
         catalogues.catalogue_version("nobody")
 
 
+def test_brand_info_describes_the_last_import():
+    catalogues, _, _ = build_stores()
+    catalogues.replace_catalogue("b", [build_product("W1")])
+    version = catalogues.replace_catalogue("b", [build_product("W1"), build_product("M1", Gender.MEN)])
+    info = catalogues.brand_info("b")
+    assert (info.brand_id, info.catalogue_version, info.product_count) == ("b", version, 2)
+    assert info.imported_at == T0 + timedelta(minutes=1)  # second import
+    with pytest.raises(KeyError, match="nobody"):
+        catalogues.brand_info("nobody")
+
+
 # ---------------------------------------------------------------- audits and cache
 def test_cache_returns_the_latest_complete_audit_for_the_same_version():
     _, reports, _ = build_stores()
@@ -172,6 +183,18 @@ def test_pending_reports_come_oldest_first_and_respect_the_limit():
     reports.save_audit("b", "v9", RESULT, build_match(), AuditStatus.COMPLETE, report={})
     assert [a.audit_id for a in reports.list_pending()] == ids
     assert [a.audit_id for a in reports.list_pending(limit=2)] == ids[:2]
+
+
+def test_list_for_brand_returns_only_that_brand_newest_first():
+    _, reports, _ = build_stores()
+    old = reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.COMPLETE, report={})
+    reports.save_audit("c", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)
+    new = reports.save_audit("b", "v2", RESULT, build_match(), AuditStatus.REPORT_PENDING)
+    assert [a.audit_id for a in reports.list_for_brand("b")] == [new, old]
+    assert [a.audit_id for a in reports.list_for_brand("b", limit=1)] == [new]
+    assert reports.list_for_brand("nobody") == []
+    with pytest.raises(StorageError, match="limit"):
+        reports.list_for_brand("b", limit=0)
 
 
 def test_list_pending_rejects_a_limit_below_one():

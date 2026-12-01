@@ -14,7 +14,7 @@ ingestion + PostgreSQL store, then the Ollama matching agent.
 from datetime import datetime
 from typing import Protocol
 
-from fairtag.domain import AuditRecord, AuditStatus, MatchResult, ModelTier, Product
+from fairtag.domain import AuditRecord, AuditStatus, BrandInfo, MatchResult, ModelTier, Product
 
 
 class CatalogueStore(Protocol):
@@ -30,6 +30,12 @@ class CatalogueStore(Protocol):
         Used as the cache key, so an unchanged catalogue is never audited twice (N5).
         Stored at import, so this does not load the products. Raises KeyError for an
         unknown brand.
+        """
+
+    def brand_info(self, brand_id: str) -> BrandInfo:
+        """Catalogue version, product count and import time (GET /brands).
+
+        Raises KeyError for an unknown brand.
         """
 
 
@@ -74,6 +80,9 @@ class ReportStore(Protocol):
 
     def list_pending(self, limit: int = 10) -> list[AuditRecord]:
         """Audits whose full report is still pending, oldest first."""
+
+    def list_for_brand(self, brand_id: str, limit: int = 50) -> list[AuditRecord]:
+        """The brand's audits, newest first (GET /audits); empty for an unknown brand."""
 
     def save_report(self, audit_id: str, report: dict) -> None:
         """Store the full report and set the audit to COMPLETE."""
