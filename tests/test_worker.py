@@ -8,7 +8,10 @@ from conftest import FakeGenerator, FakeStore, audit, hours_ago
 from fairtag import worker
 from fairtag.config import Settings
 from fairtag.domain import ModelTier
+from fairtag.matching import MatchingAgent
 from fairtag.orchestrator import Orchestrator
+from fairtag.report_generator import PlotlyReportGenerator
+from fairtag.scoring import score_catalogue
 from fairtag.worker import CarbonSignal
 
 
@@ -121,12 +124,38 @@ def test_integer_intensity_is_accepted():
     assert worker.carbon_signal(Settings(), c).intensity == 450.0
 
 
-# 16
-def test_main_without_reports_db_exits_cleanly(caplog):
-    assert worker.build_orchestrator(Settings()) is None
-    with caplog.at_level("INFO", logger="fairtag.worker"):
-        assert worker.main(Settings(), _status("GREEN")) == 0
-    assert "Reports DB" in caplog.text
+# 16: the wiring
+def test_build_orchestrator_wires_the_real_collaborators(monkeypatch):
+    stores = (object(), object())
+    monkeypatch.setattr(worker, "build_stores", lambda settings: stores)
+    orch = worker.build_orchestrator(Settings())
+    assert (orch.catalogues, orch.reports) == stores
+    assert isinstance(orch.carbon, worker.HttpCarbonPolicy)
+    assert isinstance(orch.matcher, MatchingAgent)
+    assert isinstance(orch.report_generator, PlotlyReportGenerator)
+    assert orch.scorer is score_catalogue
+
+
+def test_build_orchestrator_raises_when_the_database_is_unreachable(monkeypatch):
+    def unreachable(settings):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(worker, "build_stores", unreachable)
+    with pytest.raises(OSError):
+        worker.build_orchestrator(Settings())
+
+
+def test_http_carbon_policy_asks_the_controller_on_every_call():
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"level": "GREEN", "intensity": 90})
+
+    policy = worker.HttpCarbonPolicy(Settings(), _client(handler))
+    assert policy.signal() == CarbonSignal(True, ModelTier.LARGE, 90.0)
+    policy.signal()
+    assert calls == ["/carbon/status", "/carbon/status"]
 
 
 def test_main_runs_real_orchestrator_with_fakes():
