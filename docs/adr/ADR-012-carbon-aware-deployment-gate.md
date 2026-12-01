@@ -1,7 +1,8 @@
 # ADR-012: Carbon-aware gate in the deployment pipeline
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 23.11.2026
+- **Implementation (28.11.2026):** Done. Carbon gate in `cd.yaml` and `scripts/carbon_gate.py`, tests in `tests/test_pipeline_scripts.py`. Not yet run end-to-end against the real Carbon Controller (merged 26.11.2026).
 
 ## Context
 

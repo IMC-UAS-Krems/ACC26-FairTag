@@ -1,121 +1,127 @@
 @startuml deployment_diagram
-title FairTag - Deployment Diagram (minikube, Helm release "fairtag")
+title FairTag – Deployment diagram (minikube, Helm release "fairtag")
 
-skinparam nodesep 40
+skinparam shadowing false
+skinparam nodesep 30
 skinparam ranksep 50
-
-actor "Brand analyst" as Analyst
-actor "Developer" as Dev
-
-cloud "GitHub" as GitHub {
-  artifact "ACC26-FairTag repo\n(workflows in .github/workflows)" as Repo
-  node "GitHub-hosted runner\n(fallback only: RUNNER=ubuntu-latest)" as HostedRunner
+skinparam node {
+  BackgroundColor White
+  BorderColor #333333
+}
+skinparam artifact {
+  BackgroundColor White
+  BorderColor #333333
+}
+skinparam storage {
+  BackgroundColor #F5F5F5
+  BorderColor #333333
 }
 
-cloud "Electricity Maps API\n(zone AT)" as ElectricityMaps
+' ---------------------------------------------------------------- outside the laptop
+node "Developer workstation" as DevPC <<device>>
+node "Analyst workstation" as AnalystPC <<device>> {
+  node "Web browser" as Browser <<execution environment>>
+}
+node "GitHub" as GitHub <<cloud service>> {
+  artifact "Repository ACC26-FairTag" as Repo
+}
+node "Electricity Maps" as EM <<cloud service>>
 
-node "Demo laptop" as Laptop {
-  node "Self-hosted GitHub runner\n(as in course example 9-cicd)" as SelfRunner {
-    component "CI: lint, tests,\ncoverage >= 90 %,\nHelm + docker build" as CI
-    component "PR title check" as PrTitle
-    component "Release:\nversion from PR title,\ntag + GitHub Release" as Release
-    component "CD: carbon gate,\ndocker build,\nhelm upgrade --atomic,\nsmoke test via kubectl proxy" as CD
+' ---------------------------------------------------------------- demo laptop
+node "Demo laptop" as Laptop <<device>> {
+
+  node "GitHub Actions runner" as Runner <<execution environment>> {
+    artifact "Workflows\nCI, release, CD" as Workflows
+    artifact "Helm chart fairtag" as Chart
   }
 
-  node "minikube" as Minikube {
-    artifact "charts/fairtag\n(Helm chart)" as Chart
+  node "minikube cluster" as Cluster <<execution environment>> {
 
-    node "namespace: fairtag" as NS {
+    node "Kubernetes API server" as K8sApi <<execution environment>>
 
-      node "Deployment fairtag-api\n(1..3 replicas, HPA)" as ApiNode {
-        component "FastAPI + Orchestrator" as Api
-        artifact "image fairtag-api:X.Y.Z\n(services/api/Dockerfile)" as ApiImg
-        artifact "material_weights.yaml" as Weights
+    node "Core node" as Core <<Kubernetes node>> {
+      node "api pod ×1–3 (autoscaled)" as ApiPod <<pod>> {
+        artifact "fairtag-api image" as ApiImg
       }
-
-      node "CronJob fairtag-report-worker\n(every 5 min)" as WorkerNode {
-        component "Report worker\n(python -m fairtag.worker)" as Worker
+      node "report-worker pod\n(CronJob, every 5 min)" as WorkerPod <<pod>> {
+        artifact "fairtag-api image" as WorkerImg
       }
-
-      node "Deployment carbon-controller\n(1 replica)" as CarbonNode {
-        component "Carbon Controller" as Carbon
-        artifact "image fairtag-carbon:X.Y.Z\n(services/carbon/Dockerfile)" as CarbonImg
+      node "carbon-controller pod" as CarbonPod <<pod>> {
+        artifact "fairtag-carbon image" as CarbonImg
       }
-
-      node "Deployment scaler\n(1 replica)" as ScalerNode {
-        component "Scaling hook\nPOST /scale, POST /move" as Scaler
-        artifact "ServiceAccount + Role\n(scale + patch, only llm-large)" as Rbac
+      node "scaler pod" as ScalerPod <<pod>> {
+        artifact "fairtag-scaler image" as ScalerImg
+        artifact "ServiceAccount + Role\n(scale / patch llm-large only)" as Rbac
       }
-
-      node "Deployment llm-small\n(always 1 replica)" as SmallNode {
-        component "Ollama\nqwen2.5:0.5b" as Small
-        database "PVC llm-small-models" as SmallPvc
+      node "llm-small pod (always on)" as SmallPod <<pod>> {
+        artifact "Ollama + qwen2.5:0.5b" as SmallImg
       }
-
-      node "Deployment llm-large\n(0 or 1 replica, runs on a zone node,\nmoves between zones)" as LargeNode {
-        component "Ollama\nllama3.2:3b" as Large
-        database "model cache per zone node\n(/data/fairtag/ollama/large)" as LargePvc
+      node "postgres pod (StatefulSet)" as PgPod <<pod>> {
+        artifact "PostgreSQL 16\ndatabase fairtag" as PgImg
       }
-
-      node "StatefulSet postgres" as PgNode {
-        database "PostgreSQL 16\ncatalogues, audits, reports" as Pg
-        database "PVC data-postgres-0" as PgPvc
+      node "prometheus pod" as PromPod <<pod>> {
+        artifact "Prometheus + alert rules" as PromImg
       }
-
-      node "Deployment frontend" as FrontNode {
-        component "Streamlit UI" as Front
+      node "grafana pod" as GrafPod <<pod>> {
+        artifact "Grafana + dashboards" as GrafImg
       }
-
-      node "Deployment prometheus" as PromNode {
-        component "Prometheus\n+ alert rules" as Prom
+      node "frontend pod\n«planned»" as FrontPod <<pod>> #EEEEEE;line.dashed {
+        artifact "Streamlit app\n«planned»" as FrontImg #EEEEEE;line.dashed
       }
+      storage "postgres data" as PgPvc <<persistent volume>>
+      storage "small model cache" as SmallPvc <<persistent volume>>
+    }
 
-      node "Deployment grafana" as GrafNode {
-        component "Grafana\n(dashboards from JSON)" as Grafana
+    node "Zone node ×N\n(zone = AT, NO, …)" as ZoneNode <<Kubernetes node>> {
+      node "llm-large pod (0 or 1)" as LargePod <<pod>> {
+        artifact "Ollama + llama3.2:3b" as LargeImg
       }
-
-      artifact "ConfigMap fairtag-config" as Cfg
-      artifact "Secret fairtag-secrets" as Sec
+      storage "large model cache\n(zone mode: host folder per zone node,\nsingle-node mode: PVC)" as LargeCache <<volume>>
     }
   }
 }
 
-' --- delivery path
-Dev --> Repo : git push / PR
-Repo --> CI : on pull_request
-Repo --> PrTitle : on pull_request\n(also title edits)
-Repo --> Release : on squash merge to main
-Repo ..> HostedRunner : if the laptop is off
-Release --> CD : new version X.Y.Z
-CD --> Chart : helm upgrade --install --atomic\n--set image.tag=X.Y.Z
-Chart ..> NS : renders all objects
-Analyst ..> Front : macOS: scripts/open_ports.sh\n(port-forward)
+' ---------------------------------------------------------------- delivery
+DevPC -- Repo : HTTPS\n(git push, pull request)
+Repo -- Runner : HTTPS (workflow jobs)
+Chart ..> Cluster : <<deploy>>
 
-' --- runtime path
-Analyst --> Front : browser (NodePort)
-Front --> Api : REST + API key
-Api --> Pg : SQL
-Api --> Carbon : GET /carbon/tier
-Api --> Small : inference (AMBER / RED)
-Api --> Large : inference (GREEN)
-Worker --> Carbon : GET /carbon/queue-allowed
-Worker --> Pg : PENDING reports
-Carbon --> ElectricityMaps : carbon intensity
-Carbon --> Scaler : level changed /\ngreener zone found
-Scaler --> LargeNode : scale 0 <-> 1, move to zone\n(nodeSelector, Kubernetes API)
+' ---------------------------------------------------------------- communication paths
+Browser -- FrontPod : HTTP «planned»
+Browser -- ApiPod : HTTP + API key\n(API clients)
+FrontPod -- ApiPod : HTTP «planned»
+ApiPod -- PgPod : SQL
+WorkerPod -- PgPod : SQL
+ApiPod -- CarbonPod : HTTP
+WorkerPod -- CarbonPod : HTTP
+ApiPod -- SmallPod : HTTP
+ApiPod -- LargePod : HTTP
+CarbonPod -- EM : HTTPS
+CarbonPod -- ScalerPod : HTTP + token
+ScalerPod -- K8sApi : HTTPS
+PromPod -- ApiPod : HTTP (scrape)
+PromPod -- CarbonPod : HTTP (scrape)
+PromPod -- ScalerPod : HTTP (scrape)
+GrafPod -- PromPod : HTTP
+DevPC -- GrafPod : HTTP (dashboards, alerts)
 
-note right of LargeNode
-  minikube nodes: "minikube" = core (all other pods),
-  "minikube-m02/m03..." = one node per zone (zone=AT, zone=NO, ...).
-  Single-node mode: llm-large uses a PVC and never moves.
+' ---------------------------------------------------------------- volumes
+PgPod -- PgPvc : mount
+SmallPod -- SmallPvc : mount
+LargePod -- LargeCache : mount
+
+note bottom of ZoneNode
+  Zone mode: one node per zone; the scaler moves
+  llm-large between them. Single-node mode: all pods
+  run on the core node and llm-large never moves.
 end note
 
-' --- observability
-Prom ..> Api : scrape /metrics
-Prom ..> Carbon : scrape /metrics
-Grafana --> Prom : PromQL
-Dev --> Grafana : dashboards, alerts
-
-ApiNode ..> Cfg
-ApiNode ..> Sec
+legend right
+  **Notation (UML 2)**
+  box with 3D edge = node (<<device>>, <<execution environment>>, <<pod>>)
+  artifact = what is deployed on a node (container image, chart, role)
+  solid line = communication path, labelled with the protocol
+  ..> <<deploy>> = the chart is deployed to the cluster
+  grey, dashed = «planned», not in the Helm chart yet
+endlegend
 @enduml
