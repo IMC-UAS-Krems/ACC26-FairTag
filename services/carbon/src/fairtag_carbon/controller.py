@@ -9,7 +9,8 @@
   off (0, RED).
 - Zone Selector: moves llm-large to the greenest zone with POST /move on the
   Scaler (ADR-018).
-- Metrics Exporter: Prometheus gauges and counters.
+- Metrics Exporter: Prometheus gauges and counters. carbon_intensity_gco2_per_kwh is the
+  zone llm-large is in (team interface); carbon_zone_intensity_gco2_per_kwh{zone} has every zone.
 
 One check:
 1. Read every zone and update each zone's count.
@@ -85,6 +86,12 @@ class CarbonController:
         self._g_intensity = Gauge(
             "carbon_intensity_gco2_per_kwh", "Current grid carbon intensity", registry=self.registry
         )
+        self._g_zone_intensity = Gauge(
+            "carbon_zone_intensity_gco2_per_kwh",
+            "Latest grid carbon intensity of every allowed zone (check or simulate)",
+            ["zone"],
+            registry=self.registry,
+        )
         self._g_level = Gauge("carbon_level", "Carbon level: 0=GREEN, 1=AMBER, 2=RED", registry=self.registry)
         self._c_switches = Counter(
             "carbon_zone_switches_total", "Times llm-large was moved to another zone", registry=self.registry
@@ -97,6 +104,7 @@ class CarbonController:
         with self._lock:
             for zone, (value, _) in readings.items():
                 self._count_reading(zone, value)
+                self._g_zone_intensity.labels(zone=zone).set(math.nan if value is None else value)
             zone = self._zone
             if self.settings.zones:
                 zone = self._select_zone({z: v for z, (v, _) in readings.items() if v is not None}) or zone
@@ -114,6 +122,7 @@ class CarbonController:
             if zone not in self.settings.allowed_zones:
                 raise ValueError(f"zone must be one of {', '.join(self.settings.allowed_zones)}")
             self._simulated[zone] = intensity
+            self._g_zone_intensity.labels(zone=zone).set(intensity)
             level = self._classify(intensity)
             self._streaks[zone] = (level, self.settings.confirmations)  # set by hand = confirmed
             if zone == self._zone:
