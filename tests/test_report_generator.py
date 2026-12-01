@@ -13,6 +13,7 @@ from fairtag.config import Settings
 from fairtag.domain import ModelTier
 from fairtag.matching import OllamaClient
 from fairtag.report_generator import (
+    CAUSE_COLOURS,
     FAIR_PRICE_LABEL,
     FALLBACK_COMMENT,
     FALLBACK_MODEL,
@@ -86,6 +87,22 @@ def test_each_pair_gets_the_right_cause():
     assert "both" in causes.values()  # the other t-shirt: higher price and cheaper fabric
 
 
+def test_cause_chart_shows_no_gap_in_grey_and_each_cause_in_its_own_colour():
+    chart = section(generator()[0].generate(sample_result(), ModelTier.SMALL), "gap_causes")["chart"]
+    colours = {trace["name"]: trace["marker"]["color"] for trace in chart["data"]}
+    assert colours == CAUSE_COLOURS
+    assert colours["none"] == "#b0b0b0"  # grey: no gap is not bad news
+    assert len(set(colours.values())) == 4
+
+
+def test_gaps_chart_keeps_the_pair_names_readable():
+    report = generator()[0].generate(sample_result(), ModelTier.SMALL)
+    layout = section(report, "biggest_gaps")["chart"]["layout"]
+    assert layout["xaxis"]["tickangle"] == 0
+    assert layout["yaxis"]["automargin"] is True
+    assert layout["height"] > 300  # one row per pair, not squeezed
+
+
 def test_cause_is_none_when_the_gap_is_tiny():
     assert (
         gap_cause({"gap_pct": 0.2, "price_w": 10, "price_m": 12, "material_score_w": 5, "material_score_m": 6})
@@ -129,6 +146,35 @@ def test_an_answer_in_the_wrong_format_gets_the_fallback(content):
     bad = lambda r: httpx.Response(200, json={"message": {"content": content}})  # noqa: E731
     report = generator(small=bad)[0].generate(sample_result(), ModelTier.SMALL)
     assert report["comment_model"] == FALLBACK_MODEL
+
+
+def many_pairs(n: int) -> dict:
+    """The sample result with its pairs copied until there are n (new product ids)."""
+    result = sample_result()
+    pairs = result["pairs"]
+    result["pairs"] = [dict(pairs[i % len(pairs)], women_product_id=f"W-{i:04d}") for i in range(n)]
+    return result
+
+
+def cause_prompt(result: dict) -> str:
+    gen, calls = generator()
+    gen.generate(result, ModelTier.SMALL)
+    return json.loads(calls[2].content)["messages"][1]["content"]  # third comment = gap_causes
+
+
+def test_cause_comment_gets_the_counts_per_product_type_not_every_pair():
+    prompt = cause_prompt(sample_result())
+    counts = json.loads(prompt.split("Data: ", 1)[1])
+    assert counts == {
+        "hoodie": {"material": 1},
+        "jeans": {"material": 1, "price": 1},
+        "t-shirt": {"both": 1, "none": 1},
+    }
+
+
+def test_prompt_size_does_not_grow_with_the_number_of_pairs():
+    small, large = cause_prompt(many_pairs(5)), cause_prompt(many_pairs(2000))
+    assert len(large) <= len(small) + 20  # only the counts get more digits
 
 
 # ---------------------------------------------------------------- model choice

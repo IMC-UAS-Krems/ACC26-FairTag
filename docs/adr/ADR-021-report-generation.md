@@ -46,3 +46,4 @@ Reports are created only once per audit and only in GREEN (or after 24 h in the 
 - The report generator is called by the orchestrator (GREEN) or by the Report CronJob (queued reports).
 - CodeCarbon also measures the report generation (ADR-019).
 - The written explanation may use the LLM; if so, it follows the same model tier as the matching (ADR-002).
+- If no LLM answers (not even the small model), `generate()` still builds the charts and uses a fixed fallback text for the comments, so the report is never lost.

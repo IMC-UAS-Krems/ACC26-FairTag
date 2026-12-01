@@ -39,6 +39,12 @@ SAME_PRICE = 0.01  # prices closer than 1 cent count as equal
 SAME_MATERIAL = 0.01  # material scores are rounded to 2 decimals
 NO_GAP = 0.5  # |gap| below 0.5 % counts as no gap
 CHART_TEMPLATE = "none"  # no Plotly theme in the JSON: much smaller, Streamlit adds its own look
+# Grey for "none" (no gap is not bad news); three clearly different colours for the real causes.
+CAUSE_COLOURS = {"price": "#1f77b4", "material": "#ff7f0e", "both": "#9467bd", "none": "#b0b0b0"}
+# Gaps chart: room for the pair names on the left and one row per pair, so long names stay readable.
+GAPS_LEFT_MARGIN_PX = 260
+GAPS_ROW_HEIGHT_PX = 50
+GAPS_BASE_HEIGHT_PX = 160
 
 FAIR_PRICE_LABEL = "price at which the gap would be 0"
 FALLBACK_MODEL = "none (fallback)"
@@ -108,6 +114,15 @@ def biggest_gaps(pairs: list[dict]) -> list[dict]:
     return sorted(pairs, key=lambda p: (-abs(p["gap_pct"]), p["women_product_id"]))[:MAX_GAPS_SHOWN]
 
 
+def cause_counts(pairs: list[dict], causes: list[str]) -> dict[str, dict[str, int]]:
+    """Pairs per product type and cause, e.g. {"jeans": {"material": 1, "price": 1}}: what the cause chart shows."""
+    counts: dict[str, dict[str, int]] = {}
+    for pair, cause in sorted(zip(pairs, causes, strict=True), key=lambda pc: (pc[0]["category"], pc[1])):
+        per_type = counts.setdefault(pair["category"], {})
+        per_type[cause] = per_type.get(cause, 0) + 1
+    return counts
+
+
 def mentions_price(comment: str) -> bool:
     """True if the comment names a price or gives price advice (ADR-021)."""
     return bool(PRICE_PATTERN.search(comment) or ADVICE_PATTERN.search(comment))
@@ -125,23 +140,25 @@ def score_chart(scores: dict[str, float]) -> go.Figure:
 
 
 def gaps_chart(gaps: list[dict]) -> go.Figure:
-    fig = go.Figure(go.Bar(x=[p["gap_pct"] for p in gaps], y=[_pair_label(p) for p in gaps], orientation="h"))
+    names = [f"{p['women_name']}<br>vs {p['men_name']}" for p in gaps]  # two lines: shorter labels
+    fig = go.Figure(go.Bar(x=[p["gap_pct"] for p in gaps], y=names, orientation="h"))
     fig.update_layout(
         title="Biggest gaps (> 0 % = women pay more for the same quality)",
-        xaxis_title="gap in %",
-        yaxis_autorange="reversed",  # biggest gap on top
+        xaxis={"title": "gap in %", "tickangle": 0},
+        yaxis={"autorange": "reversed", "automargin": True},  # biggest gap on top, names never cut off
+        margin={"l": GAPS_LEFT_MARGIN_PX},
+        height=GAPS_BASE_HEIGHT_PX + GAPS_ROW_HEIGHT_PX * len(gaps),
         template=CHART_TEMPLATE,
     )
     return fig
 
 
-def cause_chart(pairs: list[dict], causes: list[str]) -> go.Figure:
-    categories = sorted({p["category"] for p in pairs})
+def cause_chart(counts: dict[str, dict[str, int]]) -> go.Figure:
+    categories = list(counts)
     fig = go.Figure()
-    for cause in ("price", "material", "both", "none"):
-        counts = [sum(1 for p, c in zip(pairs, causes, strict=True) if c == cause and p["category"] == cat)
-                  for cat in categories]  # fmt: skip
-        fig.add_trace(go.Bar(name=cause, x=categories, y=counts))
+    for cause, colour in CAUSE_COLOURS.items():
+        y = [counts[cat].get(cause, 0) for cat in categories]
+        fig.add_trace(go.Bar(name=cause, x=categories, y=y, marker_color=colour))
     fig.update_layout(title="Cause of each gap", barmode="stack", yaxis_title="pairs", template=CHART_TEMPLATE)
     return fig
 
@@ -165,14 +182,14 @@ class PlotlyReportGenerator:
         pairs = sorted(result["pairs"], key=lambda p: p["women_product_id"])
         causes = [gap_cause(p) for p in pairs]
         gaps = biggest_gaps(pairs)
+        counts = cause_counts(pairs, causes)
         scores = {c["category"]: c["score"] for c in sorted(result["categories"], key=lambda c: c["category"])}
 
         charts = [
             ("score_by_type", score_chart(scores), scores),
             ("biggest_gaps", gaps_chart(gaps), {_pair_label(p): p["gap_pct"] for p in gaps}),
-            ("gap_causes", cause_chart(pairs, causes),
-             {_pair_label(p): c for p, c in zip(pairs, causes, strict=True)}),
-        ]  # fmt: skip
+            ("gap_causes", cause_chart(counts), counts),  # counts, not pairs: prompt size stays the same
+        ]
 
         sections = []
         current: ModelTier | None = tier  # None once no model answers any more
