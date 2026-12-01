@@ -1,0 +1,400 @@
+{
+ "audit_id": "00000000-0000-0000-0000-000000000001",
+ "brand_id": "demo-basics",
+ "status": "complete",
+ "model_tier": "small",
+ "model_name": "qwen2.5:0.5b",
+ "created_at": "2026-11-25T16:00:00Z",
+ "result": {
+  "brand_id": "demo-basics",
+  "score": 82.39,
+  "pair_count": 5,
+  "categories": [
+   {
+    "category": "hoodie",
+    "pair_count": 1,
+    "score": 80.0,
+    "mean_gap_pct": 20.0,
+    "mean_abs_gap_pct": 20.0,
+    "women_pay_more": 1,
+    "men_pay_more": 0
+   },
+   {
+    "category": "jeans",
+    "pair_count": 2,
+    "score": 94.1,
+    "mean_gap_pct": -5.21,
+    "mean_abs_gap_pct": 5.89,
+    "women_pay_more": 1,
+    "men_pay_more": 1
+   },
+   {
+    "category": "t-shirt",
+    "pair_count": 2,
+    "score": 71.86,
+    "mean_gap_pct": 28.14,
+    "mean_abs_gap_pct": 28.14,
+    "women_pay_more": 1,
+    "men_pay_more": 0
+   }
+  ],
+  "pairs": [
+   {
+    "category": "hoodie",
+    "women_product_id": "W-HO-01",
+    "men_product_id": "M-HO-01",
+    "women_name": "Zip Hoodie Women",
+    "men_name": "Zip Hoodie Men",
+    "price_w": 39.99,
+    "price_m": 39.99,
+    "material_score_w": 4.5,
+    "material_score_m": 5.4,
+    "price_per_quality_w": 8.89,
+    "price_per_quality_m": 7.41,
+    "gap_pct": 20.0,
+    "score": 80.0,
+    "fair_price_w": 33.32,
+    "match_confidence": 0.88,
+    "match_reason": "Same zip hoodie design and price; women's version has more polyester."
+   },
+   {
+    "category": "jeans",
+    "women_product_id": "W-JE-01",
+    "men_product_id": "M-JE-01",
+    "women_name": "Straight Jeans Women",
+    "men_name": "Straight Jeans Men",
+    "price_w": 49.99,
+    "price_m": 49.99,
+    "material_score_w": 5.92,
+    "material_score_m": 5.96,
+    "price_per_quality_w": 8.44,
+    "price_per_quality_m": 8.39,
+    "gap_pct": 0.68,
+    "score": 99.32,
+    "fair_price_w": 49.65,
+    "match_confidence": 0.95,
+    "match_reason": "Straight-leg denim, nearly identical stretch content."
+   },
+   {
+    "category": "jeans",
+    "women_product_id": "W-JE-02",
+    "men_product_id": "M-JE-02",
+    "women_name": "Slim Jeans Women",
+    "men_name": "Slim Jeans Men",
+    "price_w": 39.99,
+    "price_m": 44.99,
+    "material_score_w": 6.0,
+    "material_score_m": 6.0,
+    "price_per_quality_w": 6.67,
+    "price_per_quality_m": 7.5,
+    "gap_pct": -11.11,
+    "score": 88.89,
+    "fair_price_w": 44.99,
+    "match_confidence": 0.93,
+    "match_reason": "Slim-fit rigid denim; men's version costs more."
+   },
+   {
+    "category": "t-shirt",
+    "women_product_id": "W-TS-01",
+    "men_product_id": "M-TS-01",
+    "women_name": "Essential Crew T-Shirt Women",
+    "men_name": "Essential Crew T-Shirt Men",
+    "price_w": 19.99,
+    "price_m": 19.99,
+    "material_score_w": 6.0,
+    "material_score_m": 6.0,
+    "price_per_quality_w": 3.33,
+    "price_per_quality_m": 3.33,
+    "gap_pct": 0.0,
+    "score": 100.0,
+    "fair_price_w": 19.99,
+    "match_confidence": 0.97,
+    "match_reason": "Same cut and fabric, crew neck, short sleeves."
+   },
+   {
+    "category": "t-shirt",
+    "women_product_id": "W-TS-02",
+    "men_product_id": "M-TS-02",
+    "women_name": "Relaxed Tee Women",
+    "men_name": "Relaxed Tee Men",
+    "price_w": 24.99,
+    "price_m": 19.99,
+    "material_score_w": 4.8,
+    "material_score_m": 6.0,
+    "price_per_quality_w": 5.21,
+    "price_per_quality_m": 3.33,
+    "gap_pct": 56.27,
+    "score": 43.73,
+    "fair_price_w": 15.99,
+    "match_confidence": 0.91,
+    "match_reason": "Both relaxed fit basic tees; women's version has a polyester blend."
+   }
+  ],
+  "scoring_version": 1
+ },
+ "report": {
+  "report_version": 1,
+  "brand_id": "demo-basics",
+  "score": 82.39,
+  "score_by_type": {
+   "hoodie": 80.0,
+   "jeans": 94.1,
+   "t-shirt": 71.86
+  },
+  "pairs": [
+   {
+    "category": "hoodie",
+    "women_name": "Zip Hoodie Women",
+    "men_name": "Zip Hoodie Men",
+    "gap_pct": 20.0,
+    "cause": "material",
+    "fair_price_w": {
+     "label": "price at which the gap would be 0",
+     "value": 33.32
+    }
+   },
+   {
+    "category": "jeans",
+    "women_name": "Straight Jeans Women",
+    "men_name": "Straight Jeans Men",
+    "gap_pct": 0.68,
+    "cause": "material",
+    "fair_price_w": {
+     "label": "price at which the gap would be 0",
+     "value": 49.65
+    }
+   },
+   {
+    "category": "jeans",
+    "women_name": "Slim Jeans Women",
+    "men_name": "Slim Jeans Men",
+    "gap_pct": -11.11,
+    "cause": "price",
+    "fair_price_w": {
+     "label": "price at which the gap would be 0",
+     "value": 44.99
+    }
+   },
+   {
+    "category": "t-shirt",
+    "women_name": "Essential Crew T-Shirt Women",
+    "men_name": "Essential Crew T-Shirt Men",
+    "gap_pct": 0.0,
+    "cause": "none",
+    "fair_price_w": {
+     "label": "price at which the gap would be 0",
+     "value": 19.99
+    }
+   },
+   {
+    "category": "t-shirt",
+    "women_name": "Relaxed Tee Women",
+    "men_name": "Relaxed Tee Men",
+    "gap_pct": 56.27,
+    "cause": "both",
+    "fair_price_w": {
+     "label": "price at which the gap would be 0",
+     "value": 15.99
+    }
+   }
+  ],
+  "sections": [
+   {
+    "id": "score_by_type",
+    "chart": {
+     "data": [
+      {
+       "x": [
+        "hoodie",
+        "jeans",
+        "t-shirt"
+       ],
+       "y": [
+        80.0,
+        94.1,
+        71.86
+       ],
+       "type": "bar"
+      }
+     ],
+     "layout": {
+      "template": {
+       "data": {
+        "scatter": [
+         {
+          "type": "scatter"
+         }
+        ]
+       }
+      },
+      "yaxis": {
+       "range": [
+        0,
+        100
+       ]
+      },
+      "title": {
+       "text": "Score per product type (100 = no gap)"
+      }
+     }
+    },
+    "comment": "T-shirts have the lowest score, so the biggest gaps. Jeans are close to fair.",
+    "comment_model": "demo (fake LLM)"
+   },
+   {
+    "id": "biggest_gaps",
+    "chart": {
+     "data": [
+      {
+       "orientation": "h",
+       "x": [
+        56.27,
+        20.0,
+        -11.11,
+        0.68,
+        0.0
+       ],
+       "y": [
+        "Relaxed Tee Women<br>vs Relaxed Tee Men",
+        "Zip Hoodie Women<br>vs Zip Hoodie Men",
+        "Slim Jeans Women<br>vs Slim Jeans Men",
+        "Straight Jeans Women<br>vs Straight Jeans Men",
+        "Essential Crew T-Shirt Women<br>vs Essential Crew T-Shirt Men"
+       ],
+       "type": "bar"
+      }
+     ],
+     "layout": {
+      "template": {
+       "data": {
+        "scatter": [
+         {
+          "type": "scatter"
+         }
+        ]
+       }
+      },
+      "xaxis": {
+       "title": {
+        "text": "gap in %"
+       },
+       "tickangle": 0
+      },
+      "yaxis": {
+       "autorange": "reversed",
+       "automargin": true
+      },
+      "margin": {
+       "l": 260
+      },
+      "title": {
+       "text": "Biggest gaps (> 0 % = women pay more for the same quality)"
+      },
+      "height": 410
+     }
+    },
+    "comment": "Women pay more for the same quality in three pairs, men in one. The biggest gap is a t-shirt pair at 56 %.",
+    "comment_model": "demo (fake LLM)"
+   },
+   {
+    "id": "gap_causes",
+    "chart": {
+     "data": [
+      {
+       "marker": {
+        "color": "#1f77b4"
+       },
+       "name": "price",
+       "x": [
+        "hoodie",
+        "jeans",
+        "t-shirt"
+       ],
+       "y": [
+        0,
+        1,
+        0
+       ],
+       "type": "bar"
+      },
+      {
+       "marker": {
+        "color": "#ff7f0e"
+       },
+       "name": "material",
+       "x": [
+        "hoodie",
+        "jeans",
+        "t-shirt"
+       ],
+       "y": [
+        1,
+        1,
+        0
+       ],
+       "type": "bar"
+      },
+      {
+       "marker": {
+        "color": "#9467bd"
+       },
+       "name": "both",
+       "x": [
+        "hoodie",
+        "jeans",
+        "t-shirt"
+       ],
+       "y": [
+        0,
+        0,
+        1
+       ],
+       "type": "bar"
+      },
+      {
+       "marker": {
+        "color": "#b0b0b0"
+       },
+       "name": "none",
+       "x": [
+        "hoodie",
+        "jeans",
+        "t-shirt"
+       ],
+       "y": [
+        0,
+        0,
+        1
+       ],
+       "type": "bar"
+      }
+     ],
+     "layout": {
+      "template": {
+       "data": {
+        "scatter": [
+         {
+          "type": "scatter"
+         }
+        ]
+       }
+      },
+      "title": {
+       "text": "Cause of each gap"
+      },
+      "barmode": "stack",
+      "yaxis": {
+       "title": {
+        "text": "pairs"
+       }
+      }
+     }
+    },
+    "comment": "Two gaps come from the material, one from the price and one from both. One t-shirt pair has no gap.",
+    "comment_model": "demo (fake LLM)"
+   }
+  ],
+  "requested_tier": "small",
+  "comment_model": "demo (fake LLM)"
+ }
+}

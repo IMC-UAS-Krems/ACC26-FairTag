@@ -7,12 +7,12 @@ requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["services/api/src", "services/carbon/src", "services/scaler/src", "scripts"]
+pythonpath = ["services/api/src", "services/carbon/src", "services/scaler/src", "services/frontend/src", "scripts"]
 # tests/ai_eval needs the deployed models: it only runs in the CD "AI evaluation" job.
 addopts = "-q --ignore=tests/ai_eval"
 
 [tool.coverage.run]
-source = ["services/api/src", "services/carbon/src", "services/scaler/src", "scripts"]
+source = ["services/api/src", "services/carbon/src", "services/scaler/src", "services/frontend/src", "scripts"]
 branch = true
 
 [tool.coverage.report]
@@ -34,6 +34,6 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Query"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
-  "fairtag", "fairtag_carbon", "fairtag_scaler",
-  "carbon_gate", "check_commits", "estimate_idle_co2", "measure_emissions", "next_version",
+  "fairtag", "fairtag_carbon", "fairtag_scaler", "fairtag_frontend",
+  "build_demo_report", "carbon_gate", "check_commits", "estimate_idle_co2", "measure_emissions", "next_version",
 ]
