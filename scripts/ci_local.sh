@@ -45,7 +45,7 @@ if docker info > /dev/null 2>&1; then
   run "promtool check rules" docker run --rm -v "$PWD/charts/fairtag/files/prometheus:/rules:ro" \
     --entrypoint promtool prom/prometheus:v2.45.0 check rules /rules/alert-rules.yml
   step "Docker builds"
-  for s in api carbon scaler; do
+  for s in api carbon scaler frontend; do
     run "docker build $s" docker build -q -t "fairtag-$s:ci" "services/$s"
   done
 else
