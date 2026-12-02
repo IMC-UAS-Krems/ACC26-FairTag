@@ -140,7 +140,7 @@ The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR
   - **Carbon-aware CD:** on a RED grid the deploy is deferred and retried hourly. Heavy jobs (AI evaluation) only run on GREEN. CodeCarbon measures the CO₂ of every CI test run.
 - **Dynamic behaviour:** when the level turns RED, the Carbon Controller calls the scaler, which scales `llm-large` to 0 replicas; requests use `llm-small`. The model stays cached on its volume, so switching back on does not re-download it. The DB stays on a persistent volume and does **not** move.
 - **Zone switch** (multi-node minikube, `zones.enabled=true`, ADR-016): every extra node stands for one country (`zone=AT`, `zone=NO`, ...). When another zone is clearly greener, the Carbon Controller calls `POST /move` and the scaler sets `llm-large`'s nodeSelector to that zone. With a rolling update, the old pod keeps serving until the new one is Ready. Each zone node keeps its own model cache, so moving back to a zone doesn't download the model again. Everything else stays on the core node.
-- **Availability during switches:** rolling updates with readiness probes and `maxUnavailable: 0` keep the API up during redeployments, and `llm-small` keeps serving while `llm-large` is off. First manual run (23.11.2026, single node, MacBook Intel): after RED the API kept answering; after GREEN `llm-large` was Ready again in about 10 s (model from the cache). The full N8 measurement is still `TODO`.
+- **Availability during switches:** rolling updates with readiness probes and `maxUnavailable: 0` keep the API up during redeployments, and `llm-small` keeps serving while `llm-large` is off. First manual run (23.11.2026, single node, MacBook Intel): after RED the API kept answering; after GREEN `llm-large` was Ready again in about 10 s (model from the cache). SLO run 02.12.2026 (docker compose, scaler dry-run): 100 % of 111 requests succeeded during the level and zone switches (T6b), 100 % of 266 over the whole run (T4), see the [SLO test report](carbon/slo-test-report.md).
 - **Security:** no secrets in the repo (passwords and tokens are Kubernetes Secrets), non-root containers, and only the scaler gets Kubernetes API rights, limited to `llm-large` (N3).
 
 ### Observability
@@ -170,14 +170,16 @@ Prometheus scrapes every pod annotated with `prometheus.io/scrape`. Grafana load
 
 ## Sustainability results
 
-`TODO: fill in with real measurements for the final submission` (`scripts/slo_test.py` prints the SLO rows, see the [SLO test report](carbon/slo-test-report.md)). What each carbon measure saves and costs: [Sustainability trade-offs](carbon/sustainability.md).
+Measured on 02.12.2026 on a MacBook Air (CPU only) with `scripts/slo_test.py`; details, misses and the CO₂ calculation in the [SLO test report](carbon/slo-test-report.md). What each carbon measure saves and costs: [Sustainability trade-offs](carbon/sustainability.md).
 
 | Scenario | gCO₂e / audit | Latency |
 |---|---|---|
-| Clean grid, large LLM, full report | | |
-| Dirty grid, small LLM, score only | | |
-| Cache hit | | |
-| Redeployment switch time | | |
+| Clean grid, large LLM, full report | 0.10 g (llm-large timed out on the CPU, llm-small answered) | 446 s |
+| Dirty grid, small LLM, score only | 0.04 g (AMBER) · 0.16 g (RED, German names) | 62 s · 144 s |
+| Cache hit | 0 g (no LLM) | 0.02 s (p95) |
+| Redeployment switch time | – | RED decided at the next check; zone move 3.8 min (dry-run); llm-large Ready in ~10 s from its cache (23.11.) |
+
+CO₂ over a simulated day compared with an always-large baseline: **56 % less** if only working time counts, **11 % less** if a loaded model uses as much power as a working one (not measured), see T8 in the report.
 
 ---
 

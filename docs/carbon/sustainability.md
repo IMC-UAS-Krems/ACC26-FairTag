@@ -33,9 +33,12 @@ costs, and why we accept the cost. The numbers come in the
 - Kubernetes itself, the database and the network are not in our estimate.
 - Everything runs on one laptop; real servers would have other power values.
 - The carbon values in the demo and the SLO test are simulated, not the real grid.
-- Right after RED → GREEN, llm-large may still be loading; the caller can now count the run with the model that really ran (`m.tier`, ADR-019).
+- Right after RED → GREEN, llm-large may still be loading; the orchestrator counts the audit with the model that really matched (#32, ADR-019).
+- On a laptop CPU, llm-large is too slow for the 120 s LLM limit and always falls back to llm-small (SLO run 02.12.2026). Then GREEN saves no quality, only the report timing differs.
+- llm-small matches German product names badly (F1 0.32 on `modehaus` in RED): the energy saving costs quality on hard catalogues.
 
 ## Result
 
-`TODO after the SLO test run (T8):` gCO₂e per simulated day with and without
-carbon-aware behaviour, and the saving in percent (target ≥ 30 %).
+SLO run 02.12.2026 (T8 in the [SLO test report](slo-test-report.md)): per analysis 0.15 g instead of 0.34 g; over a simulated day
+**56 % less CO₂** than the always-large baseline if only working time counts, **11 % less** if a loaded model uses as much
+power as a working one. We did not measure the idle power, so the target (≥ 30 %) is met only under the first assumption.
