@@ -46,6 +46,7 @@ def agent(handler, **kwargs) -> tuple[MatchingAgent, list[httpx.Request]]:
         return handler(request)
 
     client = httpx.Client(transport=httpx.MockTransport(record))
+    kwargs.setdefault("pair_same_names", False)  # the sample names are identical: test the LLM path itself
     return MatchingAgent(OllamaClient(LARGE, "big", client), OllamaClient(SMALL, "tiny", client), **kwargs), calls
 
 
@@ -137,9 +138,10 @@ def test_invalid_suggestions_are_dropped():
         )
 
     result = agent(llm)[0].match(products(), ModelTier.LARGE)
-    assert ids(result) == [("W-TS-01", "M-TS-01")]
-    assert result.pairs[0].confidence == 1.0  # clamped to 0..1
-    assert len(result.pairs[0].reason) == 200
+    tees = [p for p in result.pairs if p.women.category == "t-shirt"]
+    assert [(p.women.product_id, p.men.product_id) for p in tees] == [("W-TS-01", "M-TS-01")]  # W-TS-02: declined
+    assert tees[0].confidence == 1.0  # clamped to 0..1
+    assert len(tees[0].reason) == 200
     assert any("3 dropped" in s for s in result.steps)
 
 
@@ -151,8 +153,9 @@ def test_bad_confidence_defaults_to_half_and_low_confidence_is_rejected():
         return chat_answer({"pairs": [{"women_id": "W-TS-02", "men_id": "M-TS-02", "confidence": 0.2}]})
 
     result = agent(llm, batch_size=1)[0].match(products(), ModelTier.LARGE)
-    assert ids(result) == [("W-TS-01", "M-TS-01")]
-    assert result.pairs[0].confidence == 0.5
+    tees = {p.women.product_id: p for p in result.pairs if p.women.category == "t-shirt"}
+    assert list(tees) == ["W-TS-01"]  # W-TS-02 was answered with 0.2: rejected, not rescued
+    assert tees["W-TS-01"].confidence == 0.5
 
 
 def test_one_mens_item_per_womens_item():
@@ -244,3 +247,66 @@ def test_similarity_ignores_gender_words():
 class _Inc:
     def inc(self):
         pass
+
+
+# ---------------------------------------------------------------- same name, rescue, weak matches (review 01.12.)
+def build(pid: str, name: str, gender: Gender, category: str = "t-shirt") -> Product:
+    return Product(pid, "b", name, category, gender, 20.0, {"cotton": 1.0})
+
+
+def test_same_name_pairs_need_no_llm_call():
+    a, calls = agent(good_llm, pair_same_names=True)
+    result = a.match(products(), ModelTier.LARGE)
+    assert ids(result) == EXPECTED
+    assert calls == []  # every sample pair has the same name apart from the gender word
+    assert all(p.confidence == 1.0 for p in result.pairs)
+    assert any("same name: 2 pairs without the LLM" in s for s in result.steps)
+
+
+def test_only_the_rest_goes_to_the_model():
+    items = [
+        build("W1", "Women's Crew Neck T-Shirt", Gender.WOMEN),
+        build("M1", "Unisex Crew Neck T-Shirt", Gender.MEN),  # same name: paired without the LLM
+        build("W2", "Women's Boxy Tee", Gender.WOMEN),
+        build("M2", "Men's Relaxed Tee", Gender.MEN),
+    ]
+    a, calls = agent(good_llm, pair_same_names=True)
+    result = a.match(items, ModelTier.LARGE)
+    assert ids(result) == [("W1", "M1"), ("W2", "M2")]
+    prompt = json.loads(calls[0].content)["messages"][1]["content"]
+    assert len(calls) == 1 and "W1" not in prompt and "W2" in prompt
+
+
+def test_an_ambiguous_same_name_is_left_to_the_model():
+    items = [
+        build("W1", "Women's Tee", Gender.WOMEN),
+        build("M1", "Men's Tee", Gender.MEN),
+        build("M2", "Unisex Tee", Gender.MEN),
+    ]
+    a, calls = agent(good_llm, pair_same_names=True)
+    a.match(items, ModelTier.LARGE)
+    assert len(calls) == 1
+
+
+def test_items_the_model_leaves_out_are_matched_by_name_rules():
+    a, _ = agent(lambda request: chat_answer({"pairs": []}))
+    result = a.match(products(), ModelTier.LARGE)
+    assert ids(result) == EXPECTED  # nothing lost: the sample names match well
+    assert result.model_name == "big + rule-based fallback"
+    assert any("rule-based matching for" in s and "unanswered" in s for s in result.steps)
+
+
+def test_a_weak_name_match_gives_no_pair_instead_of_a_wrong_one():
+    items = [
+        build("W1", "Women's Crew Neck T-Shirt", Gender.WOMEN),
+        build("M1", "Men's HEATTECH Crew Neck T-Shirt (Long Sleeve)", Gender.MEN),
+    ]
+    assert similarity(*items) < matching.MIN_NAME_SIMILARITY
+    a, _ = agent(lambda request: chat_answer({"pairs": []}))
+    assert a.match(items, ModelTier.LARGE).pairs == ()
+
+
+def test_the_possessive_s_is_not_a_name_word():
+    women = build("W1", "Women\u2019s Crew Neck T-Shirt", Gender.WOMEN)
+    assert similarity(women, build("M1", "Unisex Crew Neck T-Shirt", Gender.MEN)) == 1.0
+    assert matching.name_tokens(build("M2", "Men's Straight Jeans", Gender.MEN)) == {"straight", "jeans"}

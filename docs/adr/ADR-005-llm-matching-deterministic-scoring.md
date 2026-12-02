@@ -17,7 +17,7 @@ Brand catalogues describe products in free text and in different formats, so fin
 
 We use option 3.
 
-**Matching** (`matching.py`, "FairTag Matchmaker", large or small model via Ollama) runs in visible steps: group by product type, shortlist the most similar men's items by name, let the LLM judge, validate its JSON answer, fall back if needed. Prices and materials are not sent to the LLM, so it judges only whether two items are the same garment. If the large model is switched off (RED), the small one is used; if the answer is invalid twice, option 2 is used as a fallback for that batch.
+**Matching** (`matching.py`, "FairTag Matchmaker", large or small model via Ollama) runs in visible steps: group by product type, pair items whose names are equal apart from the gender word without the LLM, shortlist the most similar men's items by name for the rest, let the LLM judge, validate its JSON answer, fall back if needed. Prices and materials are not sent to the LLM, so it judges only whether two items are the same garment. If the large model is switched off (RED), the small one is used; if the answer is invalid twice, or the model leaves a women's item unanswered, option 2 is used as a fallback for those items, but only above a minimum name similarity (0.6): a weak match gives no pair rather than a wrong one (review 01.12.2026).
 
 **Scoring** (`scoring.py`) is plain code:
 
@@ -41,11 +41,11 @@ Each pair also gets the women's price at which the gap would be 0, as part of th
 - Wrong pairs still lead to a wrong score, so matching quality must be measured (F1, SLO S5).
 - The LLM answer is only nearly deterministic (temperature 0, fixed seed); the score is fully deterministic.
 - The material values are a simplification of real quality.
-- Rule-based matching alone (option 2) depends strongly on how a shop names its products. On the real Uniqlo data it finds all 20 hand-labelled pairs (F1 = 1.0), because Uniqlo names both versions almost identically. On the real Bershka data it finds only 2 of 7 (F1 = 0.44), because women's and men's items there have different names. This is the evidence that the LLM step is needed, and why the AI evaluation must not use Uniqlo alone.
+- Rule-based matching alone (option 2) depends strongly on how a shop names its products. On the real Uniqlo data it finds all 20 hand-labelled pairs (F1 = 1.0), because Uniqlo names both versions almost identically. On the real Bershka data it finds only 1 of 7 with the minimum similarity of 0.6 (F1 = 0.25; 2 of 7 without it), because women's and men's items there have different names. This is the evidence that the LLM step is needed, and why the AI evaluation must not use Uniqlo alone.
 
 **Sustainability**
 
-Keeping the LLM to one task, with a shortlist and batches of 10, keeps the tokens per audit small. Scoring needs almost no energy, and cached audits need no LLM at all (ADR-004).
+Keeping the LLM to one task, with a shortlist and batches of 10, keeps the tokens per audit small; same-name pairs need no LLM call at all (on Uniqlo, 13 of 20 pairs). Scoring needs almost no energy, and cached audits need no LLM at all (ADR-004).
 
 ## Consequences
 

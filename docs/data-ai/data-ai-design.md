@@ -35,10 +35,11 @@ Implemented in `fairtag.matching` (`MatchingAgent`, implements the `Matcher` int
 | Step | What happens | Uses the LLM? |
 |---|---|---|
 | 1. Group | Split the products by product type ("T Shirt", "t_shirt" and "t-shirt" count as the same). Types with only women's or only men's items are skipped. | No |
+| 1b. Same name | Items whose names are equal apart from the gender word ("Women's Straight Jeans" / "Men's Straight Jeans") are paired directly, with confidence 1.0, if the match is unique on both sides. Only the rest goes to the LLM: faster and less energy. | No |
 | 2. Shortlist | For each women's item, the 5 men's items of the same type with the most similar name (gender words like "Women"/"Herren" ignored). Keeps prompts small, also for 10,000 products (N2). | No |
 | 3. Judge | The LLM gets up to 10 women's items with their shortlists and answers in a fixed JSON format: `women_id`, `men_id` (or `null`), `confidence`, `reason`. | Yes |
 | 4. Validate | Answers that are not valid JSON, point to unknown or non-shortlisted products, or have confidence below 0.5 are dropped. Each men's item is used only once (most confident wins). | No |
-| 5. Fallback | Large model unreachable (scaled to 0 on RED) → small model. Invalid answer twice, or small model down → rule-based match on the names. | – |
+| 5. Fallback | Large model unreachable (scaled to 0 on RED) → small model. Invalid answer twice, small model down, or a women's item the model did not answer validly (dropped, left out) → rule-based match on the names, only if the name similarity is at least `MIN_NAME_SIMILARITY` = 0.6, so a weak match gives no pair instead of a wrong one. | – |
 
 All steps are returned in `MatchResult.steps`, so the report can show how the pairs were found. `MatchResult.model_tier` and `model_name` say which model was really used (e.g. `qwen2.5:0.5b + rule-based fallback`).
 
@@ -114,6 +115,8 @@ Emitted on the API's `/metrics`, so Prometheus scrapes them automatically. The d
 `tests/ai_eval/test_matching_quality.py` runs the deployed large and small model on the 20 hand-labelled Uniqlo pairs and checks F1 ≥ 0.95 (large) and ≥ 0.90 (small). CD runs it only on a GREEN grid, because it makes many LLM calls (ADR-012). The arithmetic (`fairtag.evaluation`) is tested in normal CI.
 
 **Finding (29.11.2026):** on Uniqlo, even the rule-based fallback alone finds all 20 pairs (F1 = 1.0), because Uniqlo names women's and men's versions almost identically. Uniqlo is therefore an easy case; the value of the LLM has to be shown on catalogues where names differ (H&M, Bershka, synthetic catalogues).
+
+**Fix after the review (02.12.2026):** a real minikube run had found only 3 of 20 Uniqlo pairs and 2 wrong ones in 544 s, because dropped LLM suggestions were lost and the fallback accepted weak name matches. With the same-name step, the rescue of unanswered items and the minimum similarity, the agent finds all 20 Uniqlo pairs with no wrong pair even if the LLM answers nothing (precision 1.0, recall 1.0), and 13 of the 20 pairs need no LLM call.
 
 ## Decisions
 
