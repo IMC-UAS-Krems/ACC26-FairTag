@@ -32,7 +32,7 @@ data:
         options:
           path: /var/lib/grafana/dashboards
 ---
-# One ConfigMap with all team dashboards (B: system health, A: carbon, C: AI).
+# One ConfigMap with all team dashboards (Lucía: system health, Jessica: carbon, Irena: AI).
 apiVersion: v1
 kind: ConfigMap
 metadata:
