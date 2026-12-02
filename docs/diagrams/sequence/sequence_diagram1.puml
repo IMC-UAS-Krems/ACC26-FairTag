@@ -30,9 +30,12 @@ DB --> Main : newest complete audit, else newest pending, else None
 alt cache hit (ADR-004)
     Main --> API : stored audit
     API --> Analyst : 200 score + report, or 202 score + "pending" (no LLM call)
+else same catalogue is being matched right now (e.g. a click after a timeout)
+    Main --> API : AuditRunning
+    API --> Analyst : 202 "running", Retry-After: 30 (no second matching)
 else cache miss
     Main -> Carbon : GET /carbon/status
-    Carbon --> Main : tier (large / small) + level
+    Carbon --> Main : tier (large / small) + carbon intensity
     Main -> DB : load_products(brand_id)
     DB --> Main : products
 

@@ -26,15 +26,16 @@ is the short version to agree on first.
   (`AuditRecord.report` in `domain.py`; the sample does not show it). It is
   `null` while the report is pending.
 - **Errors:** `{"detail": "<message>"}` (FastAPI default).
-- **`503`** on every audit route while the API is not connected to the Reports DB
-  (`build_orchestrator()` not wired yet).
+- **`503`** on every audit route while the database cannot be reached: at
+  startup, or when it goes away later (e.g. a Postgres restart, N4). Temporary:
+  the next request tries again.
 
 ## Routes
 
 | Route | Orchestrator | Success | Errors |
 |---|---|---|---|
 | `GET /brands` | `brands(brand_id)` | `200` the key's brand and its catalogue (`[]` before its first import) | `401` |
-| `POST /audits` | `analyse_brand(brand_id)` | `200` complete or failed · `202` report pending | `401`, `404` no catalogue for the brand, `422` catalogue cannot be scored |
+| `POST /audits` | `analyse_brand(brand_id)` | `200` complete or failed · `202` report pending or running | `401`, `404` no catalogue for the brand, `422` catalogue cannot be scored |
 | `GET /audits` | `list_audits(brand_id)` | `200` the brand's past audits, newest first | `401` |
 | `GET /audits/{id}` | `get_audit(id, brand_id)` | `200` audit JSON without the full report | `401`, `404` |
 | `GET /audits/{id}/report` | `get_report(id, brand_id)` | `200` full report · `202` still pending | `401`, `404`, `409` report failed |
@@ -61,6 +62,13 @@ No request body: the brand comes from the key.
 - **`202`**: AMBER/RED grid. Audit JSON as in `sample_audit.json`
   (`"status": "report_pending"`, score and pairs in `result`) with
   `"report": null`. The frontend then polls `GET /audits/{id}/report`.
+- **`202` running**: an audit of the same catalogue is still being matched
+  (matching takes minutes on a laptop). Body
+  `{"status": "running", "detail": "…"}`, header `Retry-After: 30`. Nothing is
+  stored and no second matching starts; send `POST /audits` again after
+  `Retry-After` and you get the finished audit from the cache. Tell the two
+  202 answers apart by `status`. Limit: checked per API pod, so with 2–3
+  replicas a retry on another pod can still start a second matching.
 
 ### `GET /audits`
 

@@ -8,16 +8,18 @@ import logging
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 from conftest import FakeStore, hours_ago
 from conftest import audit as queued
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from fairtag import api
 from fairtag.api import ApiKeyError, app, get_api_keys, get_orchestrator, parse_api_keys
 from fairtag.config import get_settings
 from fairtag.domain import AuditRecord, AuditStatus, BrandInfo, ModelTier
-from fairtag.orchestrator import AuditNotFound, BrandNotFound, ReportFailed, ReportView
+from fairtag.orchestrator import AuditNotFound, AuditRunning, BrandNotFound, ReportFailed, ReportView
 from fairtag.scoring import ScoringError
 
 client = TestClient(app)
@@ -77,6 +79,16 @@ class FakeOrchestrator:
         if a.status == AuditStatus.REPORT_PENDING:
             return ReportView(a.audit_id, a.status, waiting_s=5400)
         return ReportView(a.audit_id, a.status, report=a.report)
+
+
+@pytest.fixture(autouse=True)
+def no_database(monkeypatch):
+    """No test may reach a real database: one may be port-forwarded on the developer's laptop."""
+
+    def unreachable():
+        raise OSError("no database in the unit tests")
+
+    monkeypatch.setattr(api, "_orchestrator", unreachable)
 
 
 @pytest.fixture
@@ -187,13 +199,45 @@ def test_brand_comes_from_the_api_key(orchestrator):
     assert orchestrator.asked == [BRAND]
 
 
-def test_audit_routes_answer_503_until_the_reports_db_is_connected():
+def test_audit_routes_answer_503_while_the_database_is_unreachable(caplog):
     app.dependency_overrides[get_api_keys] = lambda: {KEY: BRAND}
     try:
-        resp = client.post("/audits", headers=AUTH)  # the real build_orchestrator() still returns None
+        with caplog.at_level(logging.ERROR, logger="fairtag.api"):
+            resp = client.post("/audits", headers=AUTH)  # no_database: building the orchestrator fails
     finally:
         app.dependency_overrides.clear()
     assert resp.status_code == 503
+    assert "orchestrator not available" in caplog.text
+
+
+@pytest.mark.parametrize(("method", "path"), [("post", "/audits"), ("get", "/audits/a1"), ("get", "/audits/a1/report")])
+def test_database_lost_after_startup_answers_503_not_500(orchestrator, method, path):
+    orchestrator.error = psycopg.OperationalError("server closed the connection unexpectedly")
+    resp = client.request(method, path, headers=AUTH)
+    assert resp.status_code == 503
+    assert "try again" in resp.json()["detail"]
+
+
+def test_orchestrator_is_built_once_and_retried_after_an_error(monkeypatch):
+    built = []
+
+    def build(settings):
+        built.append(settings)
+        if len(built) == 1:
+            raise OSError("database starting")
+        return "orchestrator"
+
+    monkeypatch.undo()  # the real _orchestrator (with its cache), not no_database's stub
+    monkeypatch.setattr(api, "build_orchestrator", build)
+    api._orchestrator.cache_clear()
+    try:
+        with pytest.raises(HTTPException):
+            api.get_orchestrator()
+        assert api.get_orchestrator() == "orchestrator"
+        assert api.get_orchestrator() == "orchestrator"
+    finally:
+        api._orchestrator.cache_clear()
+    assert len(built) == 2
 
 
 # ------------------------------------------------------------------ GET /brands and GET /audits
@@ -247,6 +291,14 @@ def test_post_audit_on_amber_answers_202_with_report_null(orchestrator):
     assert resp.status_code == 202
     assert resp.json()["status"] == "report_pending"
     assert resp.json()["report"] is None
+
+
+def test_post_audit_while_the_same_catalogue_is_matched_answers_202_running(orchestrator):
+    orchestrator.error = AuditRunning("an audit of brand 'demo-basics' is running, try again shortly")
+    resp = client.post("/audits", headers=AUTH)
+    assert resp.status_code == 202
+    assert resp.json()["status"] == "running"
+    assert resp.headers["Retry-After"] == "30"
 
 
 def test_post_audit_of_failed_report_answers_200_with_the_score(orchestrator):

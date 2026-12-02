@@ -1,4 +1,4 @@
-"""Compute the next semantic version from Conventional Commits.
+"""Compute the next semantic version from Conventional Commits (owner: Lucía, ADR-009).
 
 Used by .github/workflows/release.yaml on every push to main:
 

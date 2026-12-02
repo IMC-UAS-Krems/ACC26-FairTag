@@ -102,7 +102,7 @@ jobs:
       - name: Build images inside minikube (tag = version)
         run: |
           eval $(minikube docker-env)
-          for s in api carbon scaler; do
+          for s in api carbon scaler frontend; do
             docker build -t "fairtag-$s:$VERSION" --build-arg APP_VERSION="$VERSION" "services/$s"
           done
 

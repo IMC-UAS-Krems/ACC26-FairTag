@@ -335,14 +335,56 @@ def test_scale_to_0_on_red_and_1_otherwise_only_on_change():
     clock = FakeClock()
     em = FakeElectricityMaps({"AT": 400})
     controller, _, scaler = make_controller(em=em, clock=clock)
-    run_checks(controller, clock, 3)  # becomes RED once, then stays RED
-    assert scaler.scale_calls == [0]
+    run_checks(controller, clock, 3)  # first check: replicas not known yet (start); then RED once, stays RED
+    assert scaler.scale_calls == [1, 0]
 
     em.values["AT"] = 210
     run_checks(controller, clock, 2)  # RED -> AMBER
     em.values["AT"] = 80
     run_checks(controller, clock, 2)  # AMBER -> GREEN
-    assert scaler.scale_calls == [0, 1, 1]
+    assert scaler.scale_calls == [1, 0, 1, 1]
+
+
+def test_failed_scale_call_is_repeated_at_the_next_check():
+    """Review 01.12., Jessica 1: the scaler pod restarts just when the grid turns RED."""
+    clock = FakeClock()
+    scaler = FakeScaler(down=True)
+    controller, _, _ = make_controller(em=FakeElectricityMaps({"AT": 400}), scaler=scaler, clock=clock)
+    run_checks(controller, clock, 2)  # RED, but the scaler is down
+    assert controller.level == "RED" and scaler.scale_calls == []
+
+    scaler.down = False
+    run_checks(controller, clock, 1)  # still RED, no level change: asked again anyway
+    assert scaler.scale_calls == [0]
+    run_checks(controller, clock, 2)  # accepted: no more calls while nothing changes
+    assert scaler.scale_calls == [0]
+
+
+def test_restarted_controller_switches_llm_large_back_on():
+    """Review 01.12., Jessica 1: llm-large is at 0 after RED, the controller restarts at AMBER and the
+    grid stays AMBER, so there is no level change. The first check still asks for 1 replica."""
+    clock = FakeClock()
+    controller, _, scaler = make_controller(em=FakeElectricityMaps({"AT": 210}), clock=clock)
+    run_checks(controller, clock, 3)
+    assert controller.level == "AMBER"
+    assert scaler.scale_calls == [1]
+
+
+def test_refused_scale_call_is_repeated():
+    class RefusingScaler(FakeScaler):
+        def handler(self, request):
+            response = super().handler(request)
+            return httpx.Response(503, json={"detail": "kubernetes not reachable"}) if self.refuse else response
+
+    clock = FakeClock()
+    scaler = RefusingScaler()
+    scaler.refuse = True
+    controller, _, _ = make_controller(em=FakeElectricityMaps({"AT": 210}), scaler=scaler, clock=clock)
+    run_checks(controller, clock, 2)
+    assert scaler.scale_calls == [1, 1]
+    scaler.refuse = False
+    run_checks(controller, clock, 2)
+    assert scaler.scale_calls == [1, 1, 1]
 
 
 def test_scale_request_format():
@@ -501,6 +543,7 @@ def test_red_on_old_zone_and_move_in_the_same_check_make_one_scale_call():
     em.values.update({"AT": 400, "NO": 100, "PL": 600})  # AT RED, NO GREEN, both twice
     run_checks(controller, clock, 2)
     assert [(path, body.get("zone", body.get("replicas"))) for path, body, _ in scaler.calls] == [
+        ("/scale", 1),  # first check: replicas not known yet
         ("/move", "NO"),
         ("/scale", 1),
     ]
@@ -513,7 +556,7 @@ def test_move_to_a_zone_with_the_same_level_makes_no_scale_call():
     run_checks(controller, clock, 2)  # RED in AT, no move (same value)
     em.values["AT"] = 460  # NO is now 60 better, still RED
     run_checks(controller, clock, 2)
-    assert [path for path, _, _ in scaler.calls] == ["/scale", "/move"]
+    assert [path for path, _, _ in scaler.calls] == ["/scale", "/scale", "/move"]  # start, RED, move
     assert (controller.status()["zone"], controller.level) == ("NO", "RED")
 
 
@@ -524,7 +567,7 @@ def test_refused_move_keeps_level_and_intensity_of_the_old_zone():
     status = controller.status()
     assert scaler.move_calls == ["NO"]
     assert (status["zone"], status["intensity"], status["level"]) == ("AT", 300, "AMBER")
-    assert scaler.scale_calls == []
+    assert scaler.scale_calls == [1]  # only the first check (replicas not known yet), no level change
 
 
 def test_electricity_maps_down_for_one_zone_uses_its_simulated_value():

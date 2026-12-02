@@ -9,10 +9,6 @@ skinparam ranksep 60
 skinparam component {
   BackgroundColor White
   BorderColor #333333
-  BackgroundColor<<planned>> #EEEEEE
-  BorderColor<<planned>> #999999
-  FontColor<<planned>> #777777
-  BackgroundColor<<partial>> #FFF4D6
   BackgroundColor<<external>> #F5F5F5
 }
 skinparam interface {
@@ -21,17 +17,17 @@ skinparam interface {
 }
 
 ' ---------------------------------------------------------------- components
-component "Web Frontend" as FE <<planned>>
+component "Web Frontend" as FE
 
 package "Audit subsystem" {
-  component "FairTag API" as API <<partial>>
+  component "FairTag API" as API
   component "Main Orchestrator" as ORCH
   component "Report Worker" as WORKER
   component "Matching Agent" as MATCH
   component "Score Calculator" as SCORE
   component "Material Weights" as WEIGHTS
-  component "Report Generator" as RGEN <<planned>>
-  component "Audit Data Store" as STORE <<planned>>
+  component "Report Generator" as RGEN
+  component "Audit Data Store" as STORE
 }
 
 package "Carbon-aware control" {
@@ -115,8 +111,8 @@ GRAF --( I_QUERY
 ' ---------------------------------------------------------------- notes
 note bottom of STORE
   One PostgreSQL database for catalogues,
-  audits and reports. The database runs in
-  the cluster; the store code is planned.
+  audits and reports (fairtag.storage),
+  running in the cluster (ADR-024).
 end note
 
 note bottom of CC
@@ -134,9 +130,6 @@ legend right
   component —○ interface : the component **provides** the interface
   component —( interface : the component **requires** (uses) the interface
   Lines are dependencies, not data flow.
-  ""<<planned>>""  not in the code yet
-  ""<<partial>>""  in the code, parts still missing
-  (FairTag API: not wired to the database yet)
   ""<<external>>"" outside the FairTag system
 endlegend
 @enduml

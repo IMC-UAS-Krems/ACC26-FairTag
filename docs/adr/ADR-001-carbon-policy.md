@@ -45,7 +45,7 @@ In AMBER and RED the small model is used, which needs less energy. In RED the la
 
 ## Consequences
 
-- The level rules only live in the Carbon Controller. The orchestrator asks it which model to use (`/carbon/tier`). The Report CronJob asks it once for the level (`/carbon/status`): GREEN means the queue may be processed with the large model.
+- The level rules only live in the Carbon Controller. The orchestrator and the Report CronJob ask it once per audit or run (`GET /carbon/status`) and derive the model tier and the intensity from that one answer (#22); GREEN also means the queue may be processed with the large model.
 - The 24 h rule is checked in the orchestrator (`process_pending_reports()`), not in the Carbon Controller, because only the orchestrator knows how old each report is.
 - The small model may find slightly fewer correct pairs. Our target is an F1 of at least 0.90 instead of 0.95.
 - The SLOs must hold in all three levels. We check this with the SLO test (`docs/carbon/slo-test-report.md`).

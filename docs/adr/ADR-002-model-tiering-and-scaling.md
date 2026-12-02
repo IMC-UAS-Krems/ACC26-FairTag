@@ -23,7 +23,7 @@ We use option 3.
 
 The small model always runs with 1 replica, because the system has to keep working in every level.
 
-The orchestrator asks the Carbon Controller which model to use (`/carbon/tier`). When llm-large has to be switched on or off, the Carbon Controller calls the Scaler (`POST /scale`), which changes the replicas in Kubernetes (ADR-008). Both models run locally with Ollama, so their energy use can be measured.
+The orchestrator asks the Carbon Controller for the level (`GET /carbon/status`) and derives the model from it: large on GREEN, small otherwise. When llm-large has to be switched on or off, the Carbon Controller calls the Scaler (`POST /scale`), which changes the replicas in Kubernetes (ADR-008). Until the Scaler has accepted the call, the Carbon Controller asks again at every check, so a scaler or controller restart cannot leave llm-large in the wrong state. Both models run locally with Ollama, so their energy use can be measured.
 
 ## Trade-offs
 

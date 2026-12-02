@@ -3,7 +3,7 @@
 Routes (docs/api/api-spec.md); each one calls one orchestrator method:
 
     GET  /brands               brands(brand)             200 the key's brand and its catalogue (or [])
-    POST /audits               analyse_brand(brand)      200 complete or failed · 202 report pending
+    POST /audits               analyse_brand(brand)      200 complete or failed · 202 report pending or running
     GET  /audits               list_audits(brand)        200 the brand's past audits, newest first
     GET  /audits/{id}          get_audit(id, brand)      200 audit JSON without the full report
     GET  /audits/{id}/report   get_report(id, brand)     200 full report · 202 still pending · 409 failed
@@ -25,6 +25,7 @@ import time
 from functools import lru_cache
 from typing import Annotated
 
+import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, Security
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
@@ -33,13 +34,14 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_
 
 from fairtag.config import get_settings
 from fairtag.domain import AuditStatus
-from fairtag.orchestrator import AuditNotFound, BrandNotFound, Orchestrator, ReportFailed
+from fairtag.orchestrator import AuditNotFound, AuditRunning, BrandNotFound, Orchestrator, ReportFailed
 from fairtag.reports import update_queue_metrics
 from fairtag.scoring import ScoringError
 from fairtag.worker import build_orchestrator
 
 log = logging.getLogger("fairtag.api")
 settings = get_settings()
+RETRY_AFTER_S = 30  # "audit running": the frontend asks again after this; matching takes minutes
 app = FastAPI(title="FairTag API", version=settings.app_version)
 
 REQUESTS = Counter(
@@ -111,15 +113,16 @@ def caller_brand(
 
 
 @lru_cache(maxsize=1)
-def _orchestrator() -> Orchestrator | None:
-    return build_orchestrator(settings)  # one per process: the stores keep their DB connections
+def _orchestrator() -> Orchestrator:
+    return build_orchestrator(settings)  # once per process; an error is not cached, so the next request retries
 
 
 def get_orchestrator() -> Orchestrator:
-    orchestrator = _orchestrator()
-    if orchestrator is None:
-        raise HTTPException(503, "the Reports DB is not connected yet")
-    return orchestrator
+    try:
+        return _orchestrator()
+    except Exception as exc:  # boundary: e.g. the database is not up yet; the API itself stays alive
+        log.exception("orchestrator not available")
+        raise HTTPException(503, "the database is not reachable yet, try again shortly") from exc
 
 
 Brand = Annotated[str, Depends(caller_brand)]
@@ -142,6 +145,21 @@ def report_failed(request: Request, exc: ReportFailed) -> JSONResponse:
     return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
+@app.exception_handler(AuditRunning)
+def audit_running(request: Request, exc: AuditRunning) -> JSONResponse:
+    """Not an error: the first request is still matching. Never stored, so AuditStatus has no 'running'."""
+    return JSONResponse(
+        {"status": "running", "detail": str(exc)}, status_code=202, headers={"Retry-After": str(RETRY_AFTER_S)}
+    )
+
+
+@app.exception_handler(psycopg.OperationalError)
+def database_down(request: Request, exc: psycopg.OperationalError) -> JSONResponse:
+    """The database went away after startup (e.g. a Postgres restart): temporary, so 503, not 500."""
+    log.warning("database not reachable: %s", exc)
+    return JSONResponse({"detail": "the database is not reachable, try again shortly"}, status_code=503)
+
+
 def _status_code(status: AuditStatus) -> int:
     """202 while the report waits for a greener grid; otherwise 200 (FAILED: the score is final, no report)."""
     return 202 if status == AuditStatus.REPORT_PENDING else 200
@@ -159,12 +177,10 @@ def health() -> dict:
 @app.get("/metrics")
 def metrics() -> Response:
     """All metrics, plus the report-queue gauges: the report CronJob pod lives too short to be scraped."""
-    orchestrator = _orchestrator()
-    if orchestrator is not None:
-        try:
-            update_queue_metrics(orchestrator.reports)
-        except Exception:  # boundary: a Reports DB hiccup must not fail the whole scrape
-            log.exception("report-queue metrics not updated; the gauges keep their last value")
+    try:
+        update_queue_metrics(_orchestrator().reports)
+    except Exception:  # boundary: a database hiccup must not fail the whole scrape
+        log.exception("report-queue metrics not updated; the gauges keep their last value")
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 

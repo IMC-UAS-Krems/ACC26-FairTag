@@ -39,8 +39,10 @@ Main --> Worker : number of completed reports
 note over Main, Store
   Matching and scoring are not repeated:
   the saved results are reused.
-  A failing report is counted, stays pending
-  and is tried again in the next run.
+  A failing report is counted and recorded
+  (record_failure): it stays pending and is tried
+  again in the next run; after 3 failed runs it
+  becomes failed and leaves the queue (#21).
   The rest of the queue waits for the next run.
 end note
 @enduml
