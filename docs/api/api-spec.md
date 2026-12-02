@@ -26,8 +26,9 @@ is the short version to agree on first.
   (`AuditRecord.report` in `domain.py`; the sample does not show it). It is
   `null` while the report is pending.
 - **Errors:** `{"detail": "<message>"}` (FastAPI default).
-- **`503`** on every audit route while the API is not connected to the Reports DB
-  (`build_orchestrator()` not wired yet).
+- **`503`** on every audit route while the database cannot be reached: at
+  startup, or when it goes away later (e.g. a Postgres restart, N4). Temporary:
+  the next request tries again.
 
 ## Routes
 

@@ -29,6 +29,7 @@ from fairtag.orchestrator import (
     ReportView,
 )
 from fairtag.scoring import ScoringError, score_catalogue
+from fairtag.worker import CarbonSignal
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 BRAND = "demo-basics"
@@ -72,11 +73,11 @@ class FakeCatalogues:
 
 
 class FakeCarbon:
-    def __init__(self, tier: ModelTier):
-        self._tier = tier
+    def __init__(self, tier: ModelTier, intensity: float | None = 200.0):
+        self._signal = CarbonSignal(tier == ModelTier.LARGE, tier, intensity)
 
-    def tier(self) -> ModelTier:
-        return self._tier
+    def signal(self) -> CarbonSignal:
+        return self._signal
 
 
 class FakeMatcher:
@@ -179,6 +180,11 @@ def audits_total(tier: str, cache_hit: str) -> float:
     return REGISTRY.get_sample_value("fairtag_audits_total", {"tier": tier, "cache_hit": cache_hit}) or 0.0
 
 
+def audit_co2_runs(tier: str) -> float:
+    labels = {"kind": "audit", "tier": tier}
+    return REGISTRY.get_sample_value("fairtag_co2_grams_per_run_count", labels) or 0.0
+
+
 # ------------------------------------------------------------------ UC1: cache
 
 
@@ -202,6 +208,19 @@ def test_pending_or_failed_audit_is_a_cache_hit_so_the_llm_does_not_run_again(st
     audit = build_orchestrator(store=store, matcher=matcher).analyse_brand(BRAND)
     assert audit.audit_id == "old"
     assert matcher.calls == []
+
+
+@pytest.mark.parametrize("tier", [ModelTier.LARGE, ModelTier.SMALL])
+def test_new_audit_counts_its_energy_and_co2_with_the_carbon_tier(tier):
+    before = audit_co2_runs(tier.value)
+    build_orchestrator(tier=tier).analyse_brand(BRAND)
+    assert audit_co2_runs(tier.value) == before + 1
+
+
+def test_cache_hit_counts_no_energy():
+    before = audit_co2_runs("large")
+    build_orchestrator(store=FakeStore((stored("old"),))).analyse_brand(BRAND)
+    assert audit_co2_runs("large") == before
 
 
 def test_cache_hit_is_counted_with_the_cached_tier():

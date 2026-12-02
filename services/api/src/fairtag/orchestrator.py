@@ -28,6 +28,7 @@ Design notes:
     the same AuditNotFound as an unknown id, so ids of other brands cannot be probed.
   - If the full report fails on a GREEN grid, the audit is saved as
     REPORT_PENDING instead: the user still gets the score and the CronJob retries.
+  - The real collaborators are wired in fairtag.worker.build_orchestrator().
 """
 
 import logging
@@ -35,7 +36,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from prometheus_client import Counter
 
@@ -45,6 +46,9 @@ from fairtag.energy import measure
 from fairtag.interfaces import CatalogueStore, Matcher, ReportStore
 from fairtag.reports import REPORT_FAILURES, ReportGenerator
 from fairtag.scoring import CatalogueScore
+
+if TYPE_CHECKING:  # the worker imports this module, so only for the type hints
+    from fairtag.worker import CarbonSignal
 
 log = logging.getLogger("fairtag.orchestrator")
 
@@ -71,8 +75,8 @@ class ReportFailed(OrchestratorError):
 class CarbonPolicy(Protocol):
     """The Carbon Controller as the orchestrator sees it (owner: Jessica, ADR-001)."""
 
-    def tier(self) -> ModelTier:
-        """Model tier for new work: LARGE on GREEN, SMALL on AMBER / RED.
+    def signal(self) -> "CarbonSignal":
+        """Tier for new work (LARGE on GREEN, SMALL on AMBER / RED) and the intensity, from one call.
 
         Never raises: an unreachable controller counts as AMBER, so SMALL
         (fail-open, carbon-design.md; see fairtag.worker.carbon_signal).
@@ -133,14 +137,17 @@ class Orchestrator:
             return cached
 
         # 2.-4. Tier, matching, scoring.
-        tier = self.carbon.tier()
+        signal = self.carbon.signal()
+        tier = signal.tier
         products = self._catalogue(self.catalogues.load_products, brand_id)
-        match = self.matcher.match(products, tier)
-        score = self.scorer(brand_id, list(match.pairs))
-        result = score.to_dict()
+        # Energy and CO2 of the whole run (ADR-019); the API pod is scraped, so the metrics are enough.
+        with measure("audit", tier, signal.intensity, self.settings):
+            match = self.matcher.match(products, tier)
+            score = self.scorer(brand_id, list(match.pairs))
+            result = score.to_dict()
 
-        # 5. Full report only on GREEN; otherwise the CronJob makes it later.
-        report = self._full_report(brand_id, result, tier) if tier == ModelTier.LARGE else None
+            # 5. Full report only on GREEN; otherwise the CronJob makes it later.
+            report = self._full_report(brand_id, result, tier) if tier == ModelTier.LARGE else None
         status = AuditStatus.COMPLETE if report is not None else AuditStatus.REPORT_PENDING
         audit_id = self.reports.save_audit(brand_id, version, result, match, status, report)
 
