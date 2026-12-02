@@ -57,12 +57,27 @@ def pending_message(level: str, waiting_s: int | None) -> str:
     return text if waiting_s is None else f"{text} Waiting for {format_waiting(waiting_s)}."
 
 
-def running_message(retry_after_s: int) -> str:
-    """POST /audits answered "running": the first click is still matching, nothing is lost."""
-    return (
-        "An audit of your catalogue is still running: matching takes a few minutes. "
-        f'Click "Start audit" again in about {retry_after_s} s to get the finished result.'
+def running_message(retry_after_s: int, waited_s: int = 0) -> str:
+    """The audit is still matching on the server: the page waits and asks again by itself."""
+    text = (
+        "Audit running: matching the women's and men's products takes a few minutes. "
+        f"This page asks again every {retry_after_s} s and shows the result when it is ready."
     )
+    return f"{text} Waiting for {format_waiting(waited_s)} so far." if waited_s else text
+
+
+def gave_up_message(waited_s: int) -> str:
+    """The page stopped asking; the audit itself may still finish on the server."""
+    return (
+        f"No result after {format_waiting(waited_s)}. The audit may still finish on the server: "
+        'click "Start audit" again later, a finished audit comes from the cache at once.'
+    )
+
+
+def past_audit_label(audit) -> str:
+    """One line per past audit in the "Open audit" list: date, status and score."""
+    score = "no score" if audit.score is None else f"score {audit.score:.2f}"
+    return f"{audit.created_at[:16].replace('T', ' ')} · {audit.status} · {score} · {audit.audit_id[:8]}"
 
 
 def comment_author(model: str) -> str:

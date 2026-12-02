@@ -196,6 +196,48 @@ def test_audit_running_with_a_broken_retry_after_uses_the_default():
     assert caught.value.retry_after_s == RETRY_AFTER_S
 
 
+def test_a_timeout_of_start_audit_counts_as_running():
+    """The server keeps matching after the page stopped waiting (Uniqlo took 544 s): not an error."""
+
+    def slow() -> httpx.Response:
+        raise httpx.ReadTimeout("timed out")
+
+    api, _ = client({("POST", "/audits"): slow})
+    with pytest.raises(AuditRunning, match="still running") as caught:
+        api.start_audit()
+    assert caught.value.retry_after_s == RETRY_AFTER_S
+
+
+def test_a_timeout_of_another_call_is_an_api_error():
+    def slow() -> httpx.Response:
+        raise httpx.ReadTimeout("timed out")
+
+    api, _ = client({("GET", "/audits"): slow})
+    with pytest.raises(ApiError, match="no answer"):
+        api.past_audits()
+
+
+def test_open_audit_reads_the_audit_and_its_report():
+    audit_id = SAMPLE["audit_id"]
+    stored = {
+        ("GET", f"/audits/{audit_id}"): lambda: ok({k: v for k, v in complete_audit().items() if k != "report"}),
+        ("GET", f"/audits/{audit_id}/report"): lambda: ok(
+            {"audit_id": audit_id, "status": "complete", "report": REPORT}),
+    }  # fmt: skip
+    api, calls = client(stored)
+    audit = api.open_audit(audit_id)
+    assert (audit.audit_id, audit.status, audit.report) == (audit_id, "complete", REPORT)
+    assert [c.url.path for c in calls] == [f"/audits/{audit_id}", f"/audits/{audit_id}/report"]
+
+
+def test_demo_open_audit_finds_a_started_audit_and_rejects_an_unknown_one():
+    demo = DemoClient()
+    started = demo.start_audit()
+    assert demo.open_audit(started.audit_id).audit_id == started.audit_id
+    with pytest.raises(ApiError, match="not found"):
+        demo.open_audit("nope")
+
+
 def test_past_audits_come_from_get_audits():
     api, _ = client()
     [past] = api.past_audits()

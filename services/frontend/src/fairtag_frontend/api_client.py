@@ -6,6 +6,7 @@ Routes (docs/api/api-spec.md, Lucía):
     POST /audits               start an audit: 200 complete or failed, 202 report pending,
                                202 {"status": "running"} while the same audit is still matching
     GET  /audits               past audits of the brand, newest first (from the cache)
+    GET  /audits/{id}          one stored audit, without the full report
     GET  /audits/{id}/report   200 full report, 202 still pending, 409 failed 3 times
     GET  /carbon/status        Carbon Controller: level, intensity, zone (no key needed)
 
@@ -16,7 +17,9 @@ Design notes:
 - The API key is typed in by the user and kept in memory only. It is sent as the
   X-API-Key header; the API takes the brand from the key, never from the request.
 - Every call has a timeout. Starting an audit gets a longer one (AUDIT_TIMEOUT_S):
-  POST /audits runs the whole matching synchronously. Carbon Controller not reachable -> AMBER (the agreed
+  POST /audits runs the whole matching synchronously. If it still times out, the
+  audit keeps running on the server, so the timeout counts as "running", not as an
+  error (the page asks again). Carbon Controller not reachable -> AMBER (the agreed
   fail-open rule, docs/carbon/carbon-design.md).
 - Answers are checked before use: a missing field raises ApiError, it is never guessed.
 """
@@ -71,6 +74,10 @@ class AuditRunning(FrontendError):
 
 class ApiError(FrontendError):
     """The API is not reachable, answered with an error, or sent an answer without the agreed fields."""
+
+
+class ApiTimeout(ApiError):
+    """The API did not answer within the timeout (it may still be working on the request)."""
 
 
 # ------------------------------------------------------------------ data
@@ -154,8 +161,12 @@ class FairTagClient:
         return [Brand(r["brand_id"], r["name"], r["product_count"]) for r in rows]
 
     def start_audit(self) -> Audit:
-        """Raises AuditRunning while the same audit is still matching (a click after a timeout)."""
-        status, body = self._call("POST", "/audits", timeout_s=self.audit_timeout_s)
+        """Raises AuditRunning while the same audit is still matching, also when this request timed out:
+        the server keeps matching, and the next POST /audits gets the result from the cache."""
+        try:
+            status, body = self._call("POST", "/audits", timeout_s=self.audit_timeout_s)
+        except ApiTimeout as exc:
+            raise AuditRunning(f"no answer after {self.audit_timeout_s:.0f} s, the audit is still running") from exc
         if status == 202 and isinstance(body, dict) and body.get("status") == RUNNING:
             raise AuditRunning(body.get("detail", "the audit is still running"), self._retry_after_s)
         return parse_audit(body)
@@ -169,6 +180,10 @@ class FairTagClient:
             _require(body, ("report",), "the report")
             return replace(audit, status=COMPLETE, report=body["report"], waiting_s=None)
         return replace(audit, status=PENDING, waiting_s=body.get("waiting_s"))
+
+    def open_audit(self, audit_id: str) -> Audit:
+        """A stored audit (e.g. from the past audits list), with its report if there is one."""
+        return self.check_report(parse_audit(self._call("GET", f"/audits/{audit_id}")[1]))
 
     def past_audits(self) -> list[PastAudit]:
         rows = _list_of(self._call("GET", "/audits")[1], "past audits")
@@ -196,6 +211,8 @@ class FairTagClient:
         try:
             resp = self.http.request(method, f"{self.api_url}{path}", headers=self._headers, timeout=timeout_s)
             body = resp.json()
+        except httpx.TimeoutException as exc:
+            raise ApiTimeout(f"{method} {path}: no answer from {self.api_url} after {timeout_s:.0f} s") from exc
         except httpx.HTTPError as exc:
             raise ApiError(f"API not reachable at {self.api_url}: {exc}") from exc
         except json.JSONDecodeError as exc:
@@ -250,6 +267,12 @@ class DemoClient:
         audit = self._with_report_if_green(audit)
         self._audits = [audit if a.audit_id == audit.audit_id else a for a in self._audits]
         return audit
+
+    def open_audit(self, audit_id: str) -> Audit:
+        audit = next((a for a in self._audits if a.audit_id == audit_id), None)
+        if audit is None:
+            raise ApiError(f"GET /audits/{audit_id} failed (404): audit not found")
+        return self.check_report(audit)
 
     def past_audits(self) -> list[PastAudit]:
         return [

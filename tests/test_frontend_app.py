@@ -20,6 +20,7 @@ from fairtag_frontend.api_client import (
     CarbonStatus,
     DemoClient,
     NotAvailable,
+    PastAudit,
 )
 from fairtag_frontend.views import (
     FAILED_MESSAGE,
@@ -30,12 +31,14 @@ from fairtag_frontend.views import (
     comment_author,
     format_waiting,
     pair_rows,
+    past_audit_label,
     pending_message,
     report_figure,
     running_message,
     score_rows,
 )
 
+APP_TIMEOUT_S = 90  # Streamlit's first start on a cold CI runner took 49 s once (review 01.12., nit 7)
 APP = Path(__file__).parents[1] / "services" / "frontend" / "src" / "fairtag_frontend" / "app.py"
 SAMPLE_RESULT = DemoClient().start_audit().result
 
@@ -119,9 +122,11 @@ class FakeBackend(DemoClient):
     """The demo backend, with switches to make single calls fail like the real API can,
     and to change the audit result (e.g. no score)."""
 
-    def __init__(self, fail: dict[str, Exception] | None = None, result: dict | None = None):
+    def __init__(self, fail: dict[str, Exception] | None = None, result: dict | None = None, running: int = 0):
         super().__init__()
         self.fail = fail or {}
+        self.running = running  # the first `running` audit starts answer "running", like the real API
+        self.start_calls = 0
         if result is not None:
             self.sample = {**self.sample, "result": result}
 
@@ -134,6 +139,9 @@ class FakeBackend(DemoClient):
         return super().brands()
 
     def start_audit(self):
+        self.start_calls += 1
+        if self.start_calls <= self.running:
+            raise AuditRunning("an audit of brand 'demo-basics' is running", retry_after_s=30)
         self._maybe_fail("start_audit")
         return super().start_audit()
 
@@ -148,11 +156,15 @@ class RealLikeBackend(FakeBackend):
     demo = False
 
 
-def page(backend: DemoClient | None = None, key: str = "secret-key") -> AppTest:
-    """The page after logging in with `key`; every key gets `backend` (a fresh FakeBackend by default)."""
+def page(backend: DemoClient | None = None, key: str = "secret-key", max_wait_s: int | None = None) -> AppTest:
+    """The page after logging in with `key`; every key gets `backend` (a fresh FakeBackend by default).
+    Waiting for a running audit takes no time (`sleep` does nothing)."""
     backend = backend or FakeBackend()
-    at = AppTest.from_file(str(APP), default_timeout=30)
+    at = AppTest.from_file(str(APP), default_timeout=APP_TIMEOUT_S)
     at.session_state["make_backend"] = lambda api_key: backend
+    at.session_state["sleep"] = lambda seconds: None
+    if max_wait_s is not None:
+        at.session_state["max_wait_s"] = max_wait_s
     at.run()
     at.sidebar.text_input(key="api_key").input(key)
     at.sidebar.button(key="login").click()
@@ -171,7 +183,7 @@ def table(at: AppTest, column: str):
 
 
 def test_page_asks_for_an_api_key_before_login():
-    at = AppTest.from_file(str(APP), default_timeout=30).run()
+    at = AppTest.from_file(str(APP), default_timeout=APP_TIMEOUT_S).run()
     assert "Enter your API key" in at.info[0].value
     assert "start_audit" not in [b.key for b in at.button]
 
@@ -282,11 +294,49 @@ def test_failed_audit_shows_the_api_message():
     assert "catalogue cannot be scored" in at.error[0].value
 
 
-def test_audit_still_running_is_shown_as_info_not_as_error():
-    at = page(FakeBackend({"start_audit": AuditRunning("an audit is running", retry_after_s=30)}))
+def test_running_audit_is_asked_again_until_the_result_comes():
+    """202 "running" twice, then the audit: the page waits by itself, no error, no second click."""
+    backend = FakeBackend(running=2)
+    at = page(backend)
     at.button(key="start_audit").click().run()
+    assert backend.start_calls == 3
     assert not at.error
-    assert "still running" in at.info[0].value and "30 s" in at.info[0].value
+    assert at.metric[0].value == "82.39"
+
+
+def test_page_stops_asking_after_the_maximum_wait():
+    backend = FakeBackend(running=1000)
+    at = page(backend, max_wait_s=60)
+    at.button(key="start_audit").click().run()
+    assert backend.start_calls == 3  # at 0, 30 and 60 s
+    assert not at.error
+    assert "No result after 1 min" in texts(at)
+    assert "audit" not in at.session_state
+
+
+def test_open_a_past_audit_shows_it_again():
+    backend = FakeBackend()
+    backend.set_level("GREEN")
+    at = page(backend)
+    at.button(key="start_audit").click().run()
+    at.session_state["audit"] = None  # forget it, like after a new login
+    del at.session_state["audit"]
+    at.run()
+    assert not at.get("plotly_chart")
+    at.button(key="open_audit").click().run()
+    assert len(at.get("plotly_chart")) == 3
+    assert at.metric[0].value == "82.39"
+
+
+def test_opening_a_past_audit_that_is_gone_shows_the_reason():
+    class GoneBackend(FakeBackend):
+        def open_audit(self, audit_id):
+            raise ApiError("GET /audits/x failed (404): audit not found")
+
+    at = page(GoneBackend())
+    at.button(key="start_audit").click().run()
+    at.button(key="open_audit").click().run()
+    assert "audit not found" in at.error[0].value
 
 
 class FailedReportBackend(FakeBackend):
@@ -305,8 +355,16 @@ def test_failed_report_keeps_the_score_and_says_why_there_is_no_report():
     assert not at.get("plotly_chart")
 
 
-def test_running_message_names_the_waiting_time():
-    assert "about 45 s" in running_message(45)
+def test_running_message_says_how_often_and_how_long():
+    assert "every 45 s" in running_message(45)
+    assert "Waiting" not in running_message(45)
+    assert "Waiting for 1 min so far" in running_message(30, waited_s=60)
+
+
+def test_past_audit_label_shows_date_status_score_and_short_id():
+    past = PastAudit("82b36a00-488b", "2026-12-01T22:30:35.89+00:00", "complete", 90.06, "small")
+    assert past_audit_label(past) == "2026-12-01 22:30 · complete · score 90.06 · 82b36a00"
+    assert "no score" in past_audit_label(PastAudit("a", "2026-12-01T22:30", "complete", None, "small"))
 
 
 def test_real_backend_has_no_demo_grid_switch():
