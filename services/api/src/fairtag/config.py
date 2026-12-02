@@ -1,4 +1,4 @@
-"""All runtime configuration comes from environment variables (no hard-coded values).
+"""All runtime configuration comes from environment variables (owners: Lucía, Irena; ADR-007).
 
 Every field can be overridden by the environment variable with the same name
 in upper case (database_url <- DATABASE_URL). In Kubernetes they come from the

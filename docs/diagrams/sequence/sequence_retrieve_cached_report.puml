@@ -9,6 +9,9 @@ database "FairTag DB\n(PostgreSQL)" as DB
 
 Analyst -> API : GET /audits/{audit_id}/report + API key
 activate API
+break missing or unknown API key
+    API --> Analyst : 401
+end
 API -> Main : get_report(audit_id)
 activate Main
 Main -> DB : get(audit_id)
@@ -19,7 +22,10 @@ alt unknown audit, or another brand's audit
     API --> Analyst : 404
 else status report_pending
     Main --> API : audit without report
-    API --> Analyst : 202 score + "report pending"
+    API --> Analyst : 202 status report_pending + waiting_s
+else status failed (report failed 3 times)
+    Main --> API : audit without report
+    API --> Analyst : 409 "report could not be made; the score is still valid"
 else status complete
     Main --> API : audit with report
     API --> Analyst : 200 score + full report

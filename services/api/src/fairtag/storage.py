@@ -73,11 +73,11 @@ SCHEMA = (
 )
 AUDIT_COLUMNS = "audit_id, brand_id, catalogue_version, status, created_at, model_tier, result, report, extra"
 NAMED_PARAM = re.compile(r"(?<!:):(\w+)")  # ":brand_id" in the SQL below
-# Any fixed number works; all replicas must use the same one. The lock is released at commit.
 # A report that fails this often will fail again (bad data, a bug): stop retrying it, so it
 # does not block the front of the queue forever. 3 leaves room for a timeout or a restart.
 MAX_REPORT_ATTEMPTS = 3
 ERROR_TEXT_LIMIT = 500  # characters of the last error kept in `extra` for debugging
+# Any fixed number works; all replicas must use the same one. The lock is released at commit.
 SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(4242)"
 
 CACHE_LOOKUPS = Counter("fairtag_cache_lookups_total", "Audit cache lookups before matching", ["result"])

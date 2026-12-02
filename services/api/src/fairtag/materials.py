@@ -1,4 +1,4 @@
-"""Material quality weights loaded from configuration (not from a database).
+"""Material quality weights loaded from configuration, not from a database (owner: Irena, ADR-015).
 
 Default file: `material_weights.yaml` next to this module (baked into the image).
 Override: set MATERIAL_WEIGHTS_FILE, e.g. to a ConfigMap mounted at
