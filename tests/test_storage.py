@@ -93,15 +93,14 @@ def test_cache_returns_the_latest_complete_audit_for_the_same_version():
     _, reports, _ = build_stores()
     reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.COMPLETE, report={"n": 1})
     newest = reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.COMPLETE, report={"n": 2})
-    hit = reports.find_complete("b", "v1")
+    hit = reports.find_latest("b", "v1")
     assert (hit.audit_id, hit.report) == (newest, {"n": 2})
 
 
-def test_find_complete_ignores_pending_audits_and_other_versions():
+def test_find_latest_ignores_other_catalogue_versions():
     _, reports, _ = build_stores()
-    reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)
-    assert reports.find_complete("b", "v1") is None
-    assert reports.find_complete("b", "v2") is None
+    reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.COMPLETE, report={"n": 1})
+    assert reports.find_latest("b", "v2") is None
 
 
 def test_find_latest_prefers_a_complete_audit_over_a_newer_pending_one():
@@ -126,8 +125,7 @@ def test_cache_lookups_count_hits_and_misses_for_the_dashboard(monkeypatch):
     reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)
     assert reports.find_latest("b", "v2") is None
     reports.find_latest("b", "v1")
-    reports.find_complete("b", "v1")  # pending only: a miss for the complete-only lookup
-    assert counted == ["miss", "hit", "miss"]
+    assert counted == ["miss", "hit"]
 
 
 class _Counter:
@@ -208,7 +206,7 @@ def test_save_report_completes_the_audit_and_fills_the_cache():
     audit_id = reports.save_audit("b", "v1", RESULT, build_match(), AuditStatus.REPORT_PENDING)
     reports.save_report(audit_id, {"charts": 3})
     assert reports.get(audit_id).status is AuditStatus.COMPLETE
-    assert reports.find_complete("b", "v1").report == {"charts": 3}
+    assert reports.find_latest("b", "v1").report == {"charts": 3}
     assert reports.list_pending() == []
 
 
