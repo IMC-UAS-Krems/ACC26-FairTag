@@ -11,7 +11,10 @@ Then open http://localhost:8089, or run headless and keep the numbers:
 
 What to read in the results (p95 column):
   - S2: GET /audits/{id} and /report p95 < 2 s   (Reader: every user except the 2 Auditors)
-  - S3: POST /audits p95 < 2 min                 (Auditor: 2 users)
+  - POST /audits: mostly cache hits, because only the first audit of a catalogue
+    version runs the matching (ADR-004). It shows what the cache saves (N5), not S3.
+  - S3 (a new score in < 2 min): read the p95 of fairtag_matching_duration_seconds
+    in Prometheus, or time the first POST /audits after a fresh import.
 N2: run it once per replica count (1, 2, 3) and per catalogue size (up to
 10,000 products). The keys are the ones in values.local.yaml (one per brand).
 """
@@ -36,14 +39,16 @@ class FairTagUser(HttpUser):
         self.key = random.choice(KEYS)
 
     def start_audit(self) -> None:
-        # 200 = complete (GREEN or cache hit), 202 = report pending: both are a success.
+        # 200 = complete (GREEN or cache hit), 202 = report pending or "running": all a success.
         with self.client.post(
             "/audits", headers={"X-API-Key": self.key}, timeout=AUDIT_TIMEOUT_S, catch_response=True
         ) as resp:
             if resp.status_code not in (200, 202):
                 resp.failure(f"status {resp.status_code}: {resp.text[:200]}")
                 return
-            AUDIT_IDS.append((self.key, resp.json()["audit_id"]))
+            audit_id = resp.json().get("audit_id")  # "running" has none: the other Auditor is matching
+            if audit_id:
+                AUDIT_IDS.append((self.key, audit_id))
 
 
 class Auditor(FairTagUser):

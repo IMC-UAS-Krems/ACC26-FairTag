@@ -1,4 +1,4 @@
-"""Scaling/redeployment hook REST API (the endpoints Person A's Carbon Controller calls).
+"""Scaling/redeployment hook REST API, called by the Carbon Controller (owner: Lucía, ADR-008, ADR-016).
 
   POST /scale                 {"deployment": "llm-large", "replicas": 0, "reason": "level RED"}
   POST /move                  {"deployment": "llm-large", "zone": "NO", "reason": "NO 100 g greener"}

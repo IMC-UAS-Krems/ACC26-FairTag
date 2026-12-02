@@ -1,4 +1,4 @@
-"""Fail if a PR title (or any message given) doesn't follow Conventional Commits.
+"""Fail if a PR title (or any message given) doesn't follow Conventional Commits (owner: Lucía, ADR-009).
 
 With "Squash and merge" the PR title becomes the commit on main, and the
 version number is computed from it (scripts/next_version.py), so a badly

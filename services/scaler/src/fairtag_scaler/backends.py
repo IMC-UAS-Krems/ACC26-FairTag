@@ -1,4 +1,4 @@
-"""Where scaling and moving actually happen.
+"""Where scaling and moving actually happen (owner: Lucía, ADR-008).
 
 - KubernetesBackend: talks to the Kubernetes API with the pod's ServiceAccount.
   RBAC (charts/fairtag/templates/scaler.yaml) only allows get/patch on the

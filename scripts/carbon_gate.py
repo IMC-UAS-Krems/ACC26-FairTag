@@ -1,4 +1,4 @@
-"""Carbon-aware gate for the CD pipeline.
+"""Carbon-aware gate for the CD pipeline (owner: Lucía, ADR-012).
 
 Asks the Carbon Controller for the current grid level and decides:
 

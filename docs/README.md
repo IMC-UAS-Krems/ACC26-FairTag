@@ -146,8 +146,8 @@ The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR
 ### Observability
 Prometheus scrapes every pod annotated with `prometheus.io/scrape`. Grafana loads all dashboards from [`charts/fairtag/dashboards/`](../charts/fairtag/dashboards).
 - **System** (`system-health.json`): services up/down, firing alerts, request rate, latency p50/p95, 5xx ratio, `llm-large` replicas vs. carbon level, scale requests, report queue
-- **AI** (`TODO: ai.json`): matching duration, matched-pair count, model in use (large/small), score distribution
-- **Carbon** (`TODO: carbon.json`): current grid intensity, **gCO₂e per audit** (measured with CodeCarbon), CO₂ saved by caching and deferral
+- **AI** (`ai.json`): matching duration p95 per model tier, pairs found, match confidence, fallbacks, cache-hit ratio, score distribution
+- **Carbon** (`carbon.json`): carbon level and intensity per zone, `llm-large` zone and replicas, zone switches, report queue, **estimated gCO₂e per audit and report** (power × time × intensity, ADR-019)
 
 **Alert rules** ([`alert-rules.yml`](../charts/fairtag/files/prometheus/alert-rules.yml)): HighApiLatency (p95 > 2 s for 5 min), HighApiErrorRate (> 5 % 5xx), ReportQueueGrowing, PendingReportTooOld (> 24 h), ServiceDown, ScalerErrors.
 
@@ -255,8 +255,8 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 
 | ADR | Decision | Status |
 |---|---|---|
-| [ADR-001](adr/ADR-001-carbon-policy.md) | Carbon policy with three levels (GREEN / AMBER / RED) | Proposed |
-| [ADR-002](adr/ADR-002-model-tiering-and-scaling.md) | Model tiering and scaling of the large model (replaces the Checkpoint 1 "Carbon-aware model tiering") | Proposed |
+| [ADR-001](adr/ADR-001-carbon-policy.md) | Carbon policy with three levels (GREEN / AMBER / RED) | Accepted |
+| [ADR-002](adr/ADR-002-model-tiering-and-scaling.md) | Model tiering and scaling of the large model (replaces the Checkpoint 1 "Carbon-aware model tiering") | Accepted |
 | [ADR-003](adr/ADR-003-central-orchestrator-energy-policy.md) | Central orchestrator with an energy policy | Accepted (Checkpoint 1) |
 | [ADR-004](adr/ADR-004-audit-result-caching.md) | Cache audit results in the database | Accepted (Checkpoint 1) |
 | [ADR-005](adr/ADR-005-llm-matching-deterministic-scoring.md) | LLM for matching, fixed formula for scoring | Accepted (Checkpoint 1) |
@@ -268,33 +268,33 @@ One file per decision in [`adr/`](adr/), all in the same format: context, option
 | [ADR-013](adr/ADR-013-monitoring-prometheus-grafana.md) | Monitoring with Prometheus and Grafana, provisioned from the repository | Accepted |
 | [ADR-015](adr/ADR-015-material-weights-in-config.md) | Material weights as configuration, not a database table | Accepted |
 | [ADR-016](adr/ADR-016-zone-switch-infrastructure.md) | Infrastructure for moving the large model between zones | Accepted |
-| [ADR-017](adr/ADR-017-carbon-signal-source.md) | Electricity Maps as carbon signal with a simulated signal as fallback | Proposed |
-| [ADR-018](adr/ADR-018-zone-switch.md) | Zone switch – move the large model to the greenest zone | Proposed |
-| [ADR-019](adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂: CodeCarbon in CI, our own estimate in the services | Proposed |
-| [ADR-020](adr/ADR-020-frontend-streamlit.md) | Frontend with Streamlit | Proposed |
-| [ADR-021](adr/ADR-021-report-generation.md) | Report generation with Plotly | Proposed |
+| [ADR-017](adr/ADR-017-carbon-signal-source.md) | Electricity Maps as carbon signal with a simulated signal as fallback | Accepted |
+| [ADR-018](adr/ADR-018-zone-switch.md) | Zone switch – move the large model to the greenest zone | Accepted |
+| [ADR-019](adr/ADR-019-carbon-measurement.md) | Measuring energy and CO₂: CodeCarbon in CI, our own estimate in the services | Accepted |
+| [ADR-020](adr/ADR-020-frontend-streamlit.md) | Frontend with Streamlit | Accepted |
+| [ADR-021](adr/ADR-021-report-generation.md) | Report generation with Plotly | Accepted |
 | [ADR-022](adr/ADR-022-api-key-auth.md) | One API key per brand for the audit routes | Accepted |
 | [ADR-023](adr/ADR-023-collected-product-data.md) | Hand-collected product data, synthetic catalogues generated from it | Accepted |
 | [ADR-024](adr/ADR-024-one-database.md) | One PostgreSQL database for catalogues, audits and reports | Accepted |
 
 ADR-010, ADR-011 were merged into ADR-009 and ADR-014 into ADR-007 (numbers are not reused).
 
-`TODO: ADR-003 to ADR-006 were written from the Checkpoint 1 text; their owners should review them.`
-
 ## Diagrams
-PlantUML sources (`.puml`) are the reference. The PNGs of the first four are from Checkpoint 1 and still need to be re-rendered from the current sources (`TODO`).
+PlantUML sources (`.puml`) are the reference; the PNGs are rendered from them (`docker run --rm -v "$PWD/docs/diagrams:/data" -w /data plantuml/plantuml:1.2024.7 -tpng <file>.puml`).
 
 | Diagram | Source | Image |
 |---|---|---|
-| Component diagram | [component_diagram.puml](diagrams/component/component_diagram.puml) | [PNG](diagrams/component/component_diagram.png) (outdated) |
-| Use case diagram | [use_case_diagram.puml](diagrams/use%20case/use_case_diagram.puml) | [PNG](diagrams/use%20case/use_case_diagram.png) (outdated) |
-| Sequence: analyse brand (UC1) | [sequence_diagram1.puml](diagrams/sequence/sequence_diagram1.puml) | [PNG](diagrams/sequence/sequence_diagram1.png) (outdated) |
-| Sequence: process pending reports (UC2) | [sequence_diagram2.puml](diagrams/sequence/sequence_diagram2.puml) | [PNG](diagrams/sequence/sequence_diagram2.png) (outdated) |
-| Deployment diagram | [deployment_diagram.puml](diagrams/deployment/deployment_diagram.puml) | `TODO` |
-| Sequence: deploy new version | [sequence_deploy_new_version.puml](diagrams/sequence/sequence_deploy_new_version.puml) | `TODO` |
-| Sequence: monitoring alert | [sequence_monitoring_alert.puml](diagrams/sequence/sequence_monitoring_alert.puml) | `TODO` |
-| Sequence: retrieve cached report | [sequence_retrieve_cached_report.puml](diagrams/sequence/sequence_retrieve_cached_report.puml) | `TODO` |
-| Class: domain model (data and AI) | [domain_model.puml](diagrams/class/domain_model.puml) | `TODO` |
+| Component diagram | [component_diagram.puml](diagrams/component/component_diagram.puml) | [PNG](diagrams/component/component_diagram.png) |
+| Component: Carbon Controller | [carbon_controller_component.puml](diagrams/component/carbon_controller_component.puml) | [PNG](diagrams/component/carbon_controller_component.png) |
+| Use case diagram | [use_case_diagram.puml](diagrams/use%20case/use_case_diagram.puml) | [PNG](diagrams/use%20case/use_case_diagram.png) |
+| Deployment diagram | [deployment_diagram.puml](diagrams/deployment/deployment_diagram.puml) | [PNG](diagrams/deployment/deployment_diagram.png) |
+| Class: domain model (data and AI) | [domain_model.puml](diagrams/class/domain_model.puml) | [PNG](diagrams/class/domain_model.png) |
+| Sequence: analyse brand (UC1) | [sequence_diagram1.puml](diagrams/sequence/sequence_diagram1.puml) | [PNG](diagrams/sequence/sequence_diagram1.png) |
+| Sequence: process pending reports (UC2) | [sequence_diagram2.puml](diagrams/sequence/sequence_diagram2.puml) | [PNG](diagrams/sequence/sequence_diagram2.png) |
+| Sequence: retrieve cached report | [sequence_retrieve_cached_report.puml](diagrams/sequence/sequence_retrieve_cached_report.puml) | [PNG](diagrams/sequence/sequence_retrieve_cached_report.png) |
+| Sequence: carbon reconfiguration | [seq_carbon_reconfiguration.puml](diagrams/sequence/seq_carbon_reconfiguration.puml) | [PNG](diagrams/sequence/seq_carbon_reconfiguration.png) |
+| Sequence: deploy new version | [sequence_deploy_new_version.puml](diagrams/sequence/sequence_deploy_new_version.puml) | [PNG](diagrams/sequence/sequence_deploy_new_version.png) |
+| Sequence: monitoring alert | [sequence_monitoring_alert.puml](diagrams/sequence/sequence_monitoring_alert.puml) | [PNG](diagrams/sequence/sequence_monitoring_alert.png) |
 
 
 ## Repository structure
@@ -323,7 +323,7 @@ docker-compose.yml    local development setup
 - Build the Carbon Controller and its interfaces, including `GET /carbon/status` (intensity, active tier, mode)
 - Integrate Electricity Maps with a simulated-signal fallback
 - Write the CronJob script that processes queued reports when the grid is clean
-- Instrument with CodeCarbon and produce the gCO₂e-per-audit results table (clean / dirty / cache hit / switch)
+- Measure energy and CO₂ (CodeCarbon in CI, our own estimate in the services, ADR-019) and produce the gCO₂e-per-audit results table (clean / dirty / cache hit / switch)
 - Define the SLOs that must hold during adaptation
 - Write the sustainability trade-offs section
 - Build the simulation harness and live demo script
@@ -353,7 +353,7 @@ docker-compose.yml    local development setup
 - ADRs: Kubernetes, CI/CD, monitoring, auth
 - Diagrams: deployment diagram; sequences "Deploy new version" and "Monitoring alert"
 - Own tests
-- Stretch goal (only if time allows): infrastructure-level carbon estimate (Kepler or Cloud Carbon Footprint) to complement A's CodeCarbon numbers
+- Stretch goal (only if time allows): infrastructure-level carbon estimate (Kepler or Cloud Carbon Footprint) to complement A's CO₂ estimates
 
 ### Irena Shaleva: Data and AI agent
 - Generate synthetic catalogues from the small real dataset
