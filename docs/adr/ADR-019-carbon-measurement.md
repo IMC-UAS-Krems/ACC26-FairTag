@@ -46,6 +46,7 @@ We use option 5 (after Ivan's feedback).
 **Disadvantages**
 - The CO₂ per audit is an estimate, not a measurement. The power values are guesses for one laptop. If they are wrong, all values are wrong by the same factor, so comparisons (GREEN vs RED, small vs large) still hold, but the absolute numbers do not.
 - A failing run is not counted (it is tried again later), so we count slightly too little.
+- The tier is the one asked for at the start of the run. Right after RED → GREEN, llm-large may still be loading, so the small model answers but the run would be counted at the large model's power (about 3× too much). `measure()` lets the caller set the tier that really ran (`m.tier`); the orchestrator should set it from `match.model_tier` (follow-up to #22).
 - Kubernetes itself, the database and the network are still not included.
 - Everything runs on one laptop, so the numbers are not the same as on real servers.
 

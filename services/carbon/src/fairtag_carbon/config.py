@@ -1,4 +1,4 @@
-"""Carbon Controller settings. Everything comes from environment variables.
+"""Carbon Controller settings (owner: Jessica, ADR-001). Everything comes from environment variables.
 
 In Kubernetes they come from the `fairtag-config` ConfigMap and the
 `fairtag-secrets` Secret; in docker-compose from the `environment:` block.

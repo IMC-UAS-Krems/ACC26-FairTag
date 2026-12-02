@@ -61,7 +61,7 @@ end
 
 == at any time ==
 
-orch -> cc : GET /carbon/tier
-cc --> orch : "large" or "small"
+orch -> cc : GET /carbon/status
+cc --> orch : level and intensity\n(GREEN -> "large", else "small")
 note right of orch : if llm-large is not ready\n(e.g. during a switch),\nllm-small is used
 @enduml

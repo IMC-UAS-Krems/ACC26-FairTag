@@ -73,8 +73,8 @@ What other components can ask:
 
 | Endpoint | Who asks | Example answer |
 |---|---|---|
-| `GET /carbon/tier` | Main Orchestrator | `{"tier": "small"}` |
-| `GET /carbon/status` | Main Orchestrator, Report CronJob, frontend | `{"level": "AMBER", "intensity": 210, "zone": "AT", "source": "simulated", "since": "..."}` |
+| `GET /carbon/tier` | `scripts/carbon_demo.py` (still available) | `{"tier": "small"}` |
+| `GET /carbon/status` | Main Orchestrator (tier and intensity from one call, #22), Report CronJob, frontend | `{"level": "AMBER", "intensity": 210, "zone": "AT", "source": "simulated", "since": "..."}` |
 | `GET /carbon/queue-allowed` | nobody at the moment (still available) | `{"allowed": false, "reason": "level RED"}` (true only in GREEN) |
 | `POST /carbon/simulate` | demo, SLO test | set a value by hand, e.g. `{"zone": "NO", "intensity": 80}`. `zone` is optional (default: the zone llm-large is in now), so `{"intensity": 250}` also works |
 | `GET /metrics` | Prometheus | carbon intensity, level, llm-large replicas, number of zone switches |
@@ -85,7 +85,7 @@ What the Carbon Controller needs itself:
 - Electricity Maps API (carbon intensity for the configured zones)
 - electricity price per zone (simulated for the demo)
 - the Scaler: `POST /scale` (llm-large on/off) and `POST /move` (other zone), see ADR-008 and ADR-016
-- if the Scaler does not answer, the Carbon Controller keeps working and tries again at the next level change
+- if the Scaler does not answer or refuses, the Carbon Controller keeps working and asks again at the next check (every 5 minutes) until the Scaler has accepted the replicas for the current level; `/scale` is idempotent, so this is cheap
 
 Thresholds, intervals, zones etc. are set with environment variables, nothing is hard-coded.
 

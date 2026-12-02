@@ -83,6 +83,24 @@ def test_finished_run_is_counted_with_kind_and_tier():
     assert sample("fairtag_co2_grams_per_run_count") - runs == 1
 
 
+def test_caller_can_correct_the_tier_that_really_ran():
+    """Review 01.12., Jessica 4: right after RED -> GREEN llm-large is still loading and the small model
+    answers. Counting the run at 30 W would be about 3x too much."""
+    small = sample("fairtag_energy_wh_total", "audit", "small")
+    large = sample("fairtag_energy_wh_total", "audit", "large")
+    with measure("audit", ModelTier.LARGE, 200.0, SETTINGS, clock=FakeClock(0.0, 360.0)) as m:
+        m.tier = ModelTier.SMALL
+    assert (m.footprint.tier, m.footprint.energy_wh) == (ModelTier.SMALL, pytest.approx(1.0))
+    assert sample("fairtag_energy_wh_total", "audit", "small") - small == pytest.approx(1.0)
+    assert sample("fairtag_energy_wh_total", "audit", "large") == large
+
+
+def test_a_wrong_corrected_tier_raises():
+    with pytest.raises(EnergyError, match="unknown model tier"):
+        with measure("audit", ModelTier.LARGE, 200.0, SETTINGS, clock=FakeClock(0.0, 1.0)) as m:
+            m.tier = "huge"
+
+
 def test_audit_and_report_are_counted_apart():
     audits, reports = sample("fairtag_energy_wh_total", "audit", "small"), sample("fairtag_energy_wh_total")
     run(kind="audit", tier=ModelTier.SMALL, seconds=360)
