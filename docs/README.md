@@ -8,7 +8,7 @@ Fashion brands often sell near-identical basics (T-shirts, jeans, hoodies) in wo
 
 It is also designed to be **energy-aware**: when the electricity grid is carbon-intensive, FairTag switches to a smaller LLM, returns only the score, and defers the heavy report until the grid is greener.
 
-> Tested on real product data collected by hand from shop websites (Uniqlo, H&M, Bershka), plus synthetic catalogues generated from it (ADR-023).
+> Tested on real product data collected by hand from shop websites (Uniqlo, Bershka), plus synthetic catalogues generated from it (ADR-023). H&M was collected too (Lucía), but is not loaded: for 24 of its 35 products the shop gives no full material composition, so they cannot be scored fairly.
 
 ---
 
@@ -111,9 +111,9 @@ Report CronJob settings (environment variables; defaults in [`config.py`](../ser
 
 ### For brand users (frontend)
 1. **Log in** to your brand account. You only ever see your own brand's data (N3).
-2. **Select or upload a catalogue** (CSV: product, price, materials, gender).
+2. **Select your catalogue.** It is already in the database (loaded with `python -m fairtag.ingestion`, ADR-023); there is no upload in the frontend.
 3. **Run the audit.** You get one of two results:
-   - **Clean grid:** score and full report with graphs, per-category breakdown and pricing suggestions.
+   - **Clean grid:** score and full report with graphs, per-category breakdown and a short comment per chart (no price suggestions, ADR-021).
    - **High-carbon grid:** the score right away, and a "report scheduled for greener energy" status. Come back later to see it.
 4. **Revisit past audits.** They load instantly from the cache.
 

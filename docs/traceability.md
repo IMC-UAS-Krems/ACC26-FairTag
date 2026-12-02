@@ -1,6 +1,6 @@
 # Requirements traceability
 
-Owner: Jessica Iozo · Status: 02.12.2026 (after #22–#26)
+Owner: Jessica Iozo · Status: 02.12.2026 (after #22–#33)
 
 Every requirement from [architecture.md](architecture.md) and every SLO from the
 [carbon design](carbon/carbon-design.md), traced to the decision (ADR), the code

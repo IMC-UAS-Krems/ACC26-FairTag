@@ -6,7 +6,7 @@ when the chart is deployed. No manual import is needed.
 | File | Owner | Content |
 |---|---|---|
 | `system-health.json` | Lucía | Home dashboard: live state (carbon level, llm-large replicas and zone, audits running, services down, alerts), SLOs S1–S3 next to the carbon level, what the scaler changed, API traffic, CPU and memory per service. Carbon level changes, zone moves and scaling are marked on every graph |
-| `carbon.json` | Jessica | Carbon level and intensity, llm-large zone, switches and replicas, report queue (24 h rule); audits and CO₂ per audit to follow |
+| `carbon.json` | Jessica | Carbon level and intensity, llm-large zone, switches and replicas, report queue (24 h rule), audits by level and cache hit, CO₂ per audit and report (estimated, ADR-019) |
 | `ai.json` | Irena | Matching confidence, duration, model used, score distribution |
 
 ## Add or change a dashboard
