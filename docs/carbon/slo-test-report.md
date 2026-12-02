@@ -13,7 +13,7 @@ Saving CO₂ should not make FairTag unusable. So we check if the SLOs from the 
 - we set the carbon value by hand with `POST /carbon/simulate`, so we can force GREEN, AMBER or RED
 - for the test the carbon controller checks every 10 s instead of 5 min, otherwise the test would take hours (the rules stay the same, only faster)
 - test data: our synthetic catalogues, brand_b has a ground truth file for the F1 check
-- script: `tests/slo/slo_test.py`
+- script: `scripts/slo_test.py` (runs T1–T6b, prints the rows for the results table below and writes them as JSON with `--out`; its own unit tests with a fake cluster are in `tests/test_slo_script.py`). Example call in the script's docstring; the Carbon Controller's check interval is lowered with `--set carbon.pollIntervalS=10`
 - CO₂: our own estimate (power × time × carbon intensity) for every audit and report, results in Grafana and in each saved report; CodeCarbon only for the CI test runs
 
 Date of the test run: _tbd_

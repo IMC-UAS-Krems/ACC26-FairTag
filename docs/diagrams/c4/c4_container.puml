@@ -1,0 +1,98 @@
+@startuml c4_container
+' C4 level 2: the containers (deployable units) of FairTag on Kubernetes (owner: Jessica).
+' Same parts as component_diagram.puml and deployment_diagram.puml, one level higher.
+!include <C4/C4_Container>
+skinparam shadowing false
+skinparam TitleFontStyle bold
+skinparam TitleFontSize 14
+' Same look as the other diagrams in docs/diagrams: white boxes, dark grey lines, externals light grey.
+skinparam rectangle<<person>> {
+  BackgroundColor #FFFFFF
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam rectangle<<external_person>> {
+  BackgroundColor #F5F5F5
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam rectangle<<system>> {
+  BackgroundColor #FFFFFF
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam rectangle<<external_system>> {
+  BackgroundColor #F5F5F5
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam rectangle<<container>> {
+  BackgroundColor #FFFFFF
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam database<<container>> {
+  BackgroundColor #FFFFFF
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam arrow {
+  Color #333333
+  FontColor #333333
+}
+title FairTag – Containers (C4 level 2)
+LAYOUT_TOP_DOWN
+
+Person(manager, "Pricing manager", "Fashion brand")
+Person_Ext(client, "API client", "Brand system")
+Person(team, "FairTag team", "DevOps")
+System_Ext(em, "Electricity Maps", "Carbon intensity per zone")
+System_Ext(k8s, "Kubernetes control plane", "minikube, one node per zone")
+
+System_Boundary(fairtag, "FairTag (namespace fairtag)") {
+  Container(fe, "Web frontend", "Python, Streamlit", "Login with API key, carbon banner, start audit, score, charts with comments, pairs, past audits.")
+  Container(api, "FairTag API", "Python, FastAPI, 1-3 replicas", "Audit routes, API-key auth. Main Orchestrator: cache -> tier -> matching -> scoring -> report now (GREEN) or queued.")
+  Container(worker, "Report worker", "Python, Kubernetes CronJob every 5 min", "Writes queued reports on GREEN, or after 24 h with the small model; 20 min budget, FAILED after 3 tries.")
+  Container(cc, "Carbon Controller", "Python, FastAPI", "GREEN / AMBER / RED, picks the greenest EU zone, tells the Scaler. Only decides.")
+  Container(scaler, "Scaler", "Python, FastAPI, RBAC on llm-large only", "Switches llm-large on/off (POST /scale) and moves it to another zone (POST /move).")
+  Container(llms, "llm-small", "Ollama, always on", "Matching and chart comments outside GREEN.")
+  Container(llml, "llm-large", "Ollama, on only in GREEN, runs in the greenest zone", "Matching and chart comments in GREEN.")
+  ContainerDb(db, "Database", "PostgreSQL, StatefulSet, persistent volume", "Catalogues, products, audits with score, pairs, report and CO2 footprint.")
+  Container(prom, "Prometheus", "Metrics and alert rules", "Scrapes API, Carbon Controller, Scaler.")
+  Container(graf, "Grafana", "Dashboards from the repo", "System health, AI, carbon.")
+}
+
+Rel(manager, fe, "Uses", "HTTPS")
+Rel(fe, api, "Audits, reports, past audits", "REST, X-API-Key")
+Rel(fe, cc, "Carbon banner", "GET /carbon/status")
+Rel(client, api, "Audits", "REST, X-API-Key")
+
+Rel(api, cc, "Tier and intensity per audit", "GET /carbon/status")
+Rel(api, llms, "Matching, comments", "HTTP")
+Rel(api, llml, "Matching, comments (GREEN only)", "HTTP")
+Rel(api, db, "Reads/writes catalogues and audits", "SQL")
+Rel(worker, cc, "Level once per run", "GET /carbon/status")
+Rel(worker, db, "Pending reports", "SQL")
+Rel(worker, llms, "Chart comments", "HTTP")
+Rel(worker, llml, "Chart comments (GREEN only)", "HTTP")
+
+Rel(cc, em, "Carbon intensity per zone", "REST")
+Rel(cc, scaler, "Replicas and zone of llm-large", "POST /scale, /move, X-Scaler-Token")
+Rel(scaler, k8s, "Patch llm-large only", "Kubernetes API")
+
+Rel(prom, api, "Scrapes every pod with prometheus.io/scrape (API, Carbon Controller, Scaler)", "/metrics")
+Rel(graf, prom, "Queries", "PromQL")
+Rel(team, graf, "Watches")
+legend right
+  <b>Notation (C4 level 2)</b>
+  white box: part of FairTag, or a person who uses it
+  grey box: outside FairTag (external person or system)
+  arrow: who calls whom, with the protocol in [brackets]
+endlegend
+@enduml

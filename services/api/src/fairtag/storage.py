@@ -265,18 +265,6 @@ class SqlReportStore:
         CACHE_LOOKUPS.labels("hit" if rows else "miss").inc()
         return _audit(rows[0]) if rows else None
 
-    def find_complete(self, brand_id: str, catalogue_version: str) -> AuditRecord | None:
-        """Newest COMPLETE audit of this catalogue version, or None (pending audits are ignored)."""
-        rows = self._db.fetch(
-            f"SELECT {AUDIT_COLUMNS} FROM audits WHERE brand_id = :brand_id "
-            "AND catalogue_version = :version AND status = :status ORDER BY created_at DESC LIMIT 1",
-            brand_id=brand_id,
-            version=catalogue_version,
-            status=AuditStatus.COMPLETE.value,
-        )
-        CACHE_LOOKUPS.labels("hit" if rows else "miss").inc()
-        return _audit(rows[0]) if rows else None
-
     def save_audit(
         self,
         brand_id: str,

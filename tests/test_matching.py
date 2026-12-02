@@ -310,3 +310,8 @@ def test_the_possessive_s_is_not_a_name_word():
     women = build("W1", "Women\u2019s Crew Neck T-Shirt", Gender.WOMEN)
     assert similarity(women, build("M1", "Unisex Crew Neck T-Shirt", Gender.MEN)) == 1.0
     assert matching.name_tokens(build("M2", "Men's Straight Jeans", Gender.MEN)) == {"straight", "jeans"}
+
+
+def test_umlauts_stay_in_the_name_words():
+    shirt = build("W1", "T-Shirt, lange Ärmel", Gender.WOMEN)
+    assert matching.name_tokens(shirt) == {"t", "shirt", "lange", "ärmel"}
