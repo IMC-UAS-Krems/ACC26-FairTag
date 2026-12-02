@@ -13,9 +13,11 @@ from fairtag.report_generator import FALLBACK_MODEL as GENERATOR_FALLBACK_MODEL
 from fairtag_frontend.api_client import (
     AUDIT_TIMEOUT_S,
     DEMO_AUDIT_FILE,
+    RETRY_AFTER_S,
     TIMEOUT_S,
     UNREACHABLE,
     ApiError,
+    AuditRunning,
     AuthError,
     DemoClient,
     FairTagClient,
@@ -142,6 +144,56 @@ def test_check_report_adds_the_report_once_it_is_ready():
     audit = api.check_report(api.start_audit())
     assert (audit.status, audit.report) == ("complete", REPORT)
     assert audit.result["score"] == 82.39  # the score is kept
+
+
+def test_check_report_marks_the_audit_failed_on_409():
+    """The report CronJob gave up after 3 tries (#21): the API answers 409, the score stays."""
+    audit_id = SAMPLE["audit_id"]
+    failed = {("GET", f"/audits/{audit_id}/report"): lambda: ok(
+        {"detail": "the report failed several times and is not retried"}, 409)}  # fmt: skip
+    api, _ = client(failed)
+    audit = api.check_report(api.start_audit())
+    assert (audit.status, audit.report, audit.waiting_s) == ("failed", None, None)
+    assert audit.result["score"] == 82.39
+
+
+def test_a_409_on_another_route_is_still_an_error():
+    api, _ = client({("POST", "/audits"): lambda: ok({"detail": "conflict"}, 409)})
+    with pytest.raises(ApiError, match="409"):
+        api.start_audit()
+
+
+def test_start_audit_returns_a_cached_failed_audit_without_report():
+    api, _ = client({("POST", "/audits"): lambda: ok({**SAMPLE, "status": "failed", "report": None})})
+    audit = api.start_audit()
+    assert (audit.status, audit.report) == ("failed", None)
+
+
+def test_start_audit_while_the_same_audit_is_running_raises_audit_running():
+    """202 {"status": "running"} has no audit_id: it must not look like a broken answer."""
+    running = {("POST", "/audits"): lambda: httpx.Response(
+        202, json={"status": "running", "detail": "an audit of brand 'demo-basics' is running"},
+        headers={"Retry-After": "45"})}  # fmt: skip
+    api, _ = client(running)
+    with pytest.raises(AuditRunning, match="is running") as caught:
+        api.start_audit()
+    assert caught.value.retry_after_s == 45
+
+
+def test_audit_running_without_retry_after_uses_the_default():
+    api, _ = client({("POST", "/audits"): lambda: ok({"status": "running", "detail": "running"}, 202)})
+    with pytest.raises(AuditRunning) as caught:
+        api.start_audit()
+    assert caught.value.retry_after_s == RETRY_AFTER_S
+
+
+def test_audit_running_with_a_broken_retry_after_uses_the_default():
+    broken = {("POST", "/audits"): lambda: httpx.Response(
+        202, json={"status": "running"}, headers={"Retry-After": "soon"})}  # fmt: skip
+    api, _ = client(broken)
+    with pytest.raises(AuditRunning) as caught:
+        api.start_audit()
+    assert caught.value.retry_after_s == RETRY_AFTER_S
 
 
 def test_past_audits_come_from_get_audits():

@@ -3,9 +3,10 @@
 Routes (docs/api/api-spec.md, Lucía):
 
     GET  /brands               the brand of the API key and its catalogue
-    POST /audits               start an audit: 200 complete, 202 report pending
+    POST /audits               start an audit: 200 complete or failed, 202 report pending,
+                               202 {"status": "running"} while the same audit is still matching
     GET  /audits               past audits of the brand, newest first (from the cache)
-    GET  /audits/{id}/report   200 full report, 202 still pending
+    GET  /audits/{id}/report   200 full report, 202 still pending, 409 failed 3 times
     GET  /carbon/status        Carbon Controller: level, intensity, zone (no key needed)
 
 Design notes:
@@ -37,7 +38,9 @@ DEFAULT_CARBON_URL = "http://localhost:8001"
 LEVELS = ("GREEN", "AMBER", "RED")
 FAIL_OPEN_LEVEL = "AMBER"  # Carbon Controller down -> AMBER (carbon-design.md)
 UNREACHABLE = "unreachable"  # `source` of the status when the Carbon Controller did not answer
-COMPLETE, PENDING = "complete", "report_pending"  # AuditStatus values in fairtag.domain
+COMPLETE, PENDING, FAILED = "complete", "report_pending", "failed"  # AuditStatus values in fairtag.domain
+RUNNING = "running"  # POST /audits while the same catalogue is still being matched: never stored
+RETRY_AFTER_S = 30  # the API's Retry-After for "running" (api.py RETRY_AFTER_S)
 NOT_BUILT_YET = ("/brands", "/audits")  # spec routes without a 404 answer: 404 means the API lacks them
 
 DEMO_AUDIT_FILE = Path(__file__).with_name("demo_audit.json")  # built by scripts/build_demo_report.py
@@ -56,6 +59,14 @@ class AuthError(FrontendError):
 
 class NotAvailable(FrontendError):
     """The API does not have this route yet (it is in the spec, but not built)."""
+
+
+class AuditRunning(FrontendError):
+    """An audit of the same catalogue is still being matched (202 "running"); ask again after `retry_after_s`."""
+
+    def __init__(self, detail: str, retry_after_s: int = RETRY_AFTER_S):
+        super().__init__(detail)
+        self.retry_after_s = retry_after_s
 
 
 class ApiError(FrontendError):
@@ -90,7 +101,7 @@ class PastAudit:
 @dataclass(frozen=True)
 class Audit:
     audit_id: str
-    status: str  # COMPLETE or PENDING
+    status: str  # COMPLETE, PENDING or FAILED
     result: dict  # CatalogueScore.to_dict(): score, categories, pairs
     report: dict | None = None  # the report generator's JSON, once it is ready
     waiting_s: int | None = None  # how long a pending report has waited
@@ -134,6 +145,7 @@ class FairTagClient:
         self.http = client or httpx.Client()
         self.audit_timeout_s = audit_timeout_s
         self._headers = {"X-API-Key": api_key}
+        self._retry_after_s = RETRY_AFTER_S  # Retry-After of the last answer
 
     def brands(self) -> list[Brand]:
         rows = _list_of(self._call("GET", "/brands")[1], "brands")
@@ -142,11 +154,17 @@ class FairTagClient:
         return [Brand(r["brand_id"], r["name"], r["product_count"]) for r in rows]
 
     def start_audit(self) -> Audit:
-        return parse_audit(self._call("POST", "/audits", timeout_s=self.audit_timeout_s)[1])
+        """Raises AuditRunning while the same audit is still matching (a click after a timeout)."""
+        status, body = self._call("POST", "/audits", timeout_s=self.audit_timeout_s)
+        if status == 202 and isinstance(body, dict) and body.get("status") == RUNNING:
+            raise AuditRunning(body.get("detail", "the audit is still running"), self._retry_after_s)
+        return parse_audit(body)
 
     def check_report(self, audit: Audit) -> Audit:
-        """The same audit with the full report, or with how long the report has waited."""
-        status, body = self._call("GET", f"/audits/{audit.audit_id}/report")
+        """The same audit with the full report, with how long the report has waited, or FAILED (409)."""
+        status, body = self._call("GET", f"/audits/{audit.audit_id}/report", ok_codes=(409,))
+        if status == 409:  # the report CronJob gave up after 3 tries; the score stays valid
+            return replace(audit, status=FAILED, report=None, waiting_s=None)
         if status == 200:
             _require(body, ("report",), "the report")
             return replace(audit, status=COMPLETE, report=body["report"], waiting_s=None)
@@ -170,8 +188,11 @@ class FairTagClient:
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return CarbonStatus(FAIL_OPEN_LEVEL, None, None, UNREACHABLE)
 
-    def _call(self, method: str, path: str, timeout_s: float = TIMEOUT_S) -> tuple[int, object]:
-        """(status code, JSON body) of one API call; errors become the exceptions above."""
+    def _call(
+        self, method: str, path: str, timeout_s: float = TIMEOUT_S, ok_codes: tuple[int, ...] = ()
+    ) -> tuple[int, object]:
+        """(status code, JSON body) of one API call; errors become the exceptions above,
+        except the codes in `ok_codes`, which the caller handles itself."""
         try:
             resp = self.http.request(method, f"{self.api_url}{path}", headers=self._headers, timeout=timeout_s)
             body = resp.json()
@@ -179,14 +200,23 @@ class FairTagClient:
             raise ApiError(f"API not reachable at {self.api_url}: {exc}") from exc
         except json.JSONDecodeError as exc:
             raise ApiError(f"{method} {path} did not answer with JSON (status {resp.status_code})") from exc
+        self._retry_after_s = _retry_after(resp)
         if resp.status_code == 401:
             raise AuthError("missing or unknown API key")
         if resp.status_code == 404 and method == "GET" and path in NOT_BUILT_YET:
             raise NotAvailable(f"{method} {path}")
-        if resp.status_code >= 400:
+        if resp.status_code >= 400 and resp.status_code not in ok_codes:
             detail = body.get("detail", body) if isinstance(body, dict) else body
             raise ApiError(f"{method} {path} failed ({resp.status_code}): {detail}")
         return resp.status_code, body
+
+
+def _retry_after(resp: httpx.Response) -> int:
+    """Seconds from the Retry-After header; RETRY_AFTER_S if it is missing or not a number."""
+    try:
+        return int(resp.headers.get("Retry-After", RETRY_AFTER_S))
+    except ValueError:
+        return RETRY_AFTER_S
 
 
 # ------------------------------------------------------------------ demo mode

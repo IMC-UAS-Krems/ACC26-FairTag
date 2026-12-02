@@ -23,6 +23,10 @@ NO_SCORE_MESSAGE = (
     "No comparable women's and men's products were found in this catalogue, so there is no score. "
     "FairTag can only compare products of the same type and quality."
 )
+FAILED_MESSAGE = (
+    "The full report could not be made: it failed 3 times, so FairTag stopped trying. "
+    "The score and the pairs below are still valid. A new catalogue import gets a new report."
+)
 NUMBER_COLUMNS = ("women's price", "men's price", "gap %")  # short numbers: narrow columns
 FALLBACK_MODEL = "none (fallback)"  # report_generator.FALLBACK_MODEL; a test keeps the two equal
 
@@ -51,6 +55,14 @@ def pending_message(level: str, waiting_s: int | None) -> str:
             "is written later, when the grid is GREEN (at the latest after 24 h)."
         )
     return text if waiting_s is None else f"{text} Waiting for {format_waiting(waiting_s)}."
+
+
+def running_message(retry_after_s: int) -> str:
+    """POST /audits answered "running": the first click is still matching, nothing is lost."""
+    return (
+        "An audit of your catalogue is still running: matching takes a few minutes. "
+        f'Click "Start audit" again in about {retry_after_s} s to get the finished result.'
+    )
 
 
 def comment_author(model: str) -> str:

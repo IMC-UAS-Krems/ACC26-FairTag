@@ -8,7 +8,8 @@ The page, top to bottom:
     1. carbon banner  GET /carbon/status, green / amber / red
     2. catalogue      GET /brands, button "Start audit" -> POST /audits
     3. result         overall score and score per product type, then either the 3 report
-                      charts with their comments, or "Report scheduled for greener energy"
+                      charts with their comments, "Report scheduled for greener energy",
+                      or that the report failed (the score stays valid)
     4. pairs          fair_price_w only as "price at which the gap would be 0"
     5. past audits    GET /audits
 
@@ -25,7 +26,16 @@ from dataclasses import asdict
 import streamlit as st
 
 from fairtag_frontend import views
-from fairtag_frontend.api_client import LEVELS, Audit, AuthError, FrontendError, NotAvailable, build_client
+from fairtag_frontend.api_client import (
+    FAILED,
+    LEVELS,
+    Audit,
+    AuditRunning,
+    AuthError,
+    FrontendError,
+    NotAvailable,
+    build_client,
+)
 
 SESSION_KEYS = ("backend", "brands", "audit")  # forgotten on log out
 # Narrow number columns, so the last one ("price at which the gap would be 0") is visible without scrolling.
@@ -87,6 +97,8 @@ def catalogue_part(backend) -> None:
         try:
             with st.spinner("Matching women's and men's products. This can take a few minutes."):
                 st.session_state.audit = backend.start_audit()
+        except AuditRunning as exc:  # not an error: an earlier click is still matching
+            st.info(views.running_message(exc.retry_after_s))
         except FrontendError as exc:
             st.error(f"The audit failed: {exc}")
 
@@ -102,6 +114,8 @@ def result_part(backend, audit: Audit, level: str) -> None:
 
     if audit.report:
         report_part(audit.report)
+    elif audit.status == FAILED:  # the report CronJob gave up; no "Check again", it would not change
+        st.warning(views.FAILED_MESSAGE)
     else:
         st.info(views.pending_message(level, audit.waiting_s))
         if st.button("Check again", key="check_report"):

@@ -5,13 +5,24 @@ pass a fake instead of the real API client.
 """
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from fairtag_frontend.api_client import UNREACHABLE, ApiError, AuthError, CarbonStatus, DemoClient, NotAvailable
+from fairtag_frontend.api_client import (
+    FAILED,
+    UNREACHABLE,
+    ApiError,
+    AuditRunning,
+    AuthError,
+    CarbonStatus,
+    DemoClient,
+    NotAvailable,
+)
 from fairtag_frontend.views import (
+    FAILED_MESSAGE,
     FAIR_PRICE_COLUMN,
     FALLBACK_MODEL,
     NO_SCORE_MESSAGE,
@@ -21,6 +32,7 @@ from fairtag_frontend.views import (
     pair_rows,
     pending_message,
     report_figure,
+    running_message,
     score_rows,
 )
 
@@ -268,6 +280,33 @@ def test_failed_audit_shows_the_api_message():
     at = page(FakeBackend({"start_audit": ApiError("catalogue cannot be scored")}))
     at.button(key="start_audit").click().run()
     assert "catalogue cannot be scored" in at.error[0].value
+
+
+def test_audit_still_running_is_shown_as_info_not_as_error():
+    at = page(FakeBackend({"start_audit": AuditRunning("an audit is running", retry_after_s=30)}))
+    at.button(key="start_audit").click().run()
+    assert not at.error
+    assert "still running" in at.info[0].value and "30 s" in at.info[0].value
+
+
+class FailedReportBackend(FakeBackend):
+    """The report CronJob gave up on the audit's report (status failed, #21)."""
+
+    def start_audit(self):
+        return replace(super().start_audit(), status=FAILED, report=None)
+
+
+def test_failed_report_keeps_the_score_and_says_why_there_is_no_report():
+    at = page(FailedReportBackend())
+    at.button(key="start_audit").click().run()
+    assert at.metric[0].value == "82.39"
+    assert FAILED_MESSAGE in [w.value for w in at.warning]
+    assert "check_report" not in [b.key for b in at.button]
+    assert not at.get("plotly_chart")
+
+
+def test_running_message_names_the_waiting_time():
+    assert "about 45 s" in running_message(45)
 
 
 def test_real_backend_has_no_demo_grid_switch():
