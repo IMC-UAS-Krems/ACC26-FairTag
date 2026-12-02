@@ -165,8 +165,10 @@ class Orchestrator:
         tier = signal.tier
         products = self._catalogue(self.catalogues.load_products, brand_id)
         # Energy and CO2 of the whole run (ADR-019); the API pod is scraped, so the metrics are enough.
-        with measure("audit", tier, signal.intensity, self.settings):
+        with measure("audit", tier, signal.intensity, self.settings) as run:
             match = self.matcher.match(products, tier)
+            # Count the energy with the model that really matched (small if llm-large was still loading).
+            run.tier = match.model_tier
             score = self.scorer(brand_id, list(match.pairs))
             result = score.to_dict()
 

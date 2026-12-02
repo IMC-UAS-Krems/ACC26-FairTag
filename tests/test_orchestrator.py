@@ -218,6 +218,14 @@ def test_new_audit_counts_its_energy_and_co2_with_the_carbon_tier(tier):
     assert audit_co2_runs(tier.value) == before + 1
 
 
+def test_audit_energy_is_counted_with_the_model_that_really_matched():
+    """Review 01.12., Jessica 4: right after RED -> GREEN llm-large may still be loading, so the
+    matcher falls back to small; counting the run at the large model's power would be ~3x too much."""
+    small, large = audit_co2_runs("small"), audit_co2_runs("large")
+    build_orchestrator(ModelTier.LARGE, matcher=FakeMatcher(used=ModelTier.SMALL)).analyse_brand(BRAND)
+    assert (audit_co2_runs("small"), audit_co2_runs("large")) == (small + 1, large)
+
+
 def test_cache_hit_counts_no_energy():
     before = audit_co2_runs("large")
     build_orchestrator(store=FakeStore((stored("old"),))).analyse_brand(BRAND)
