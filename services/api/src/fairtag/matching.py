@@ -115,7 +115,7 @@ class OllamaClient:
 def name_tokens(product: Product) -> frozenset[str]:
     """Words of the product name without gender words ("Women's Crew Tee" -> {'crew', 'tee'})."""
     name = re.sub(r"['\u2019]s\b", "", product.name.lower())  # "women's" -> "women", no stray "s"
-    return frozenset(re.findall(r"[a-z0-9]+", name)) - GENDER_WORDS
+    return frozenset(re.findall(r"[^\W_]+", name)) - GENDER_WORDS
 
 
 def similarity(a: Product, b: Product) -> float:
