@@ -82,9 +82,17 @@ class Footprint:
 
 
 class Measurement:
-    """What measure() yields: `footprint` is set when the run has finished."""
+    """What measure() yields: `footprint` is set when the run has finished.
+
+    `tier` starts as the requested tier. If another model did the work (llm-large still
+    loading right after RED -> GREEN, so the small model answered), the caller sets the
+    tier that really ran before the block ends, so the energy uses the right power.
+    """
 
     footprint: Footprint | None = None
+
+    def __init__(self, tier: ModelTier) -> None:
+        self.tier = tier
 
 
 def power_w(tier: ModelTier, settings: Settings) -> float:
@@ -104,6 +112,7 @@ def measure(
 
     with measure("report", tier, intensity, settings) as m:
         report = generator.generate(result, tier)
+        m.tier = ModelTier.SMALL  # optional: only if another model than the requested one ran
     m.footprint.to_dict()
     """
     if kind not in KINDS:
@@ -116,10 +125,14 @@ def measure(
         raise EnergyError(f"carbon intensity must not be negative, got {intensity!r}")
     settings = settings or get_settings()
 
-    measurement = Measurement()
+    measurement = Measurement(tier)
     started = clock()
     yield measurement  # an exception in the block leaves here: nothing is counted
     duration_s = clock() - started
+    try:
+        tier = ModelTier(measurement.tier)  # the tier that really ran, if the caller corrected it
+    except ValueError as exc:
+        raise EnergyError(f"unknown model tier {measurement.tier!r}") from exc
 
     energy_wh = power_w(tier, settings) * duration_s / SECONDS_PER_HOUR
     co2_g = None if intensity is None else energy_wh / WH_PER_KWH * intensity

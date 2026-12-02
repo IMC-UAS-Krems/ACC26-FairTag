@@ -133,8 +133,9 @@ def test_failing_save_is_logged_counted_stays_pending_and_next_continues(caplog)
 def test_failed_reports_are_tried_only_once_per_run():
     """Failed reports stay pending, so list_pending() returns them again: the run must still end.
 
-    Until the store can skip failed reports (message to Irena), 10 failing reports at the
-    front of the queue block the ones behind them for this run.
+    The fake store never skips failed reports, so 10 failing reports at the front of the queue
+    block the ones behind them for this run. The real store sets a report FAILED after 3 failed
+    runs (record_failure(), #21), so it leaves the queue.
     """
     pending = [audit(f"r{i:02d}", hours_ago(30 - i)) for i in range(12)]
     store, gen = FakeStore(pending), FakeGenerator(fail_for={a.audit_id for a in pending})

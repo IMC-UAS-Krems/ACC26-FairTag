@@ -1,4 +1,4 @@
-"""Carbon Controller REST API (docs/carbon/carbon-design.md, section 4).
+"""Carbon Controller REST API (owner: Jessica, ADR-001, docs/carbon/carbon-design.md, section 4).
 
   GET  /carbon/status         -> level, intensity, zone, source, since
   GET  /carbon/tier           -> "large" (GREEN) | "small"

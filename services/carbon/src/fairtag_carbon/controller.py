@@ -1,4 +1,4 @@
-"""The Carbon Controller's decisions (docs/carbon/carbon-design.md).
+"""The Carbon Controller's decisions (owner: Jessica, ADR-001, docs/carbon/carbon-design.md).
 
 - Signal Provider: carbon intensity per zone from Electricity Maps, or the
   simulated value for that zone if Electricity Maps gives nothing (ADR-017).
@@ -6,7 +6,8 @@
   readings in a row at the same level; a level is confirmed after
   `confirmations` of them. No value at all -> AMBER right away (ADR-001).
   On every level change it asks the Scaler to switch llm-large on (1) or
-  off (0, RED).
+  off (0, RED). Until the Scaler has accepted that, every check asks again
+  (a scaler restart, or a controller restart while llm-large is at 0).
 - Zone Selector: moves llm-large to the greenest zone with POST /move on the
   Scaler (ADR-018).
 - Metrics Exporter: Prometheus gauges and counters. carbon_intensity_gco2_per_kwh is the
@@ -17,6 +18,7 @@ One check:
 2. Decide the zone (maybe move llm-large).
 3. One level decision for the zone llm-large is in now. After a move this is
    the new zone's confirmed level; if it is not confirmed yet, the level stays.
+4. If the Scaler has not accepted the replicas for this level yet, ask it again.
 
 The controller only decides. It never talks to Kubernetes itself, and it never
 raises because of the Scaler or Electricity Maps: it logs and tries again later.
@@ -81,6 +83,8 @@ class CarbonController:
         self._move_target: str | None = None
         self._move_count = 0
         self._last_move: float | None = None
+        # Replicas of llm-large the Scaler last accepted; None = not known yet (e.g. after a restart).
+        self._scaled: int | None = None
 
         self.registry = registry or REGISTRY
         self._g_intensity = Gauge(
@@ -110,6 +114,7 @@ class CarbonController:
                 zone = self._select_zone({z: v for z, (v, _) in readings.items() if v is not None}) or zone
             self._intensity, self._source = readings[zone]
             self._decide_level(zone, self._intensity)
+            self._ensure_scaled()
 
     def simulate(self, intensity: float, zone: str | None = None) -> dict:
         """Set a value by hand (demo, SLO test). Without a zone it is for the zone llm-large is in now.
@@ -259,6 +264,18 @@ class CarbonController:
         resp = self._post("/scale", {"deployment": LARGE_MODEL, "replicas": replicas, "reason": reason})
         if resp is not None and resp.is_error:
             log.warning("scaler refused /scale (%s): %s", resp.status_code, resp.text)
+        accepted = resp is not None and not resp.is_error
+        self._scaled = replicas if accepted else None  # None: ask again at the next check
+
+    def _ensure_scaled(self) -> None:
+        """Ask the Scaler again if it has not accepted the replicas for the current level yet.
+
+        /scale is idempotent (no Kubernetes call when nothing changes), so a repeated call is cheap.
+        Without a Scaler URL (local runs) there is nobody to ask.
+        """
+        wanted = 0 if self._level == "RED" else 1
+        if self.settings.scaler_url and self._scaled != wanted:
+            self._scale(wanted, f"level {self._level} (retry)")
 
     def _move(self, zone: str) -> bool:
         """True if the Scaler accepted the move. 409 (still busy) or errors -> try again next check."""
