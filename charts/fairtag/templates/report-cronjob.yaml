@@ -1,4 +1,4 @@
-# Report worker (UC2 / F6). Script by Person A; this manifest by Person B.
+# Report worker (UC2 / F6). Script by Jessica; this manifest by Lucía.
 # Same image as the API, different command.
 apiVersion: batch/v1
 kind: CronJob

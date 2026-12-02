@@ -20,6 +20,7 @@ import httpx
 
 from fairtag.config import Settings, get_settings
 from fairtag.domain import ModelTier
+from fairtag.logs import setup_logging
 from fairtag.matching import MatchingAgent
 from fairtag.orchestrator import Orchestrator
 from fairtag.report_generator import PlotlyReportGenerator
@@ -125,5 +126,5 @@ def main(
 
 
 if __name__ == "__main__":  # pragma: no cover
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    setup_logging()
     sys.exit(main())

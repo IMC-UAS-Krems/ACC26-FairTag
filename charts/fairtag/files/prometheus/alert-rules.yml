@@ -1,4 +1,4 @@
-# Prometheus alert rules for FairTag (Person B).
+# Prometheus alert rules for FairTag (Lucía).
 # This file is loaded as-is (not rendered by Helm), so Prometheus' own
 # {{ $labels }} / {{ $value }} templates can be used in annotations.
 #

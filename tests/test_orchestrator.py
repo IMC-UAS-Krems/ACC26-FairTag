@@ -20,6 +20,7 @@ from prometheus_client import REGISTRY
 
 from fairtag.config import Settings
 from fairtag.domain import AuditRecord, AuditStatus, BrandInfo, Gender, MatchResult, ModelTier, Pair, Product
+from fairtag.energy import Footprint
 from fairtag.orchestrator import (
     AuditNotFound,
     AuditRunning,
@@ -28,6 +29,7 @@ from fairtag.orchestrator import (
     OrchestratorError,
     ReportFailed,
     ReportView,
+    _footprint_text,
 )
 from fairtag.scoring import ScoringError, score_catalogue
 from fairtag.worker import CarbonSignal
@@ -483,3 +485,63 @@ def test_run_goes_on_when_the_failure_cannot_be_recorded(caplog):
     assert done == 1
     assert store.pending == {"broken"}
     assert "failed attempt of report broken not recorded" in caplog.text
+
+
+# ------------------------------------------------------------------ live view
+
+
+def in_progress() -> float:
+    return REGISTRY.get_sample_value("fairtag_audits_in_progress") or 0.0
+
+
+class WatchingMatcher(FakeMatcher):
+    """Reads the in-progress gauge while it matches; can fail like an LLM that went away."""
+
+    def __init__(self, fail: bool = False):
+        super().__init__()
+        self.seen: float | None = None
+        self.fail = fail
+
+    def match(self, products: list[Product], tier: ModelTier) -> MatchResult:
+        self.seen = in_progress()
+        if self.fail:
+            raise RuntimeError("LLM gone")
+        return super().match(products, tier)
+
+
+def test_in_progress_gauge_counts_an_audit_only_while_it_runs():
+    matcher = WatchingMatcher()
+    before = in_progress()
+    build_orchestrator(matcher=matcher).analyse_brand(BRAND)
+    assert matcher.seen == before + 1
+    assert in_progress() == before
+
+
+def test_in_progress_gauge_goes_back_down_when_matching_fails():
+    before = in_progress()
+    with pytest.raises(RuntimeError):
+        build_orchestrator(matcher=WatchingMatcher(fail=True)).analyse_brand(BRAND)
+    assert in_progress() == before
+
+
+def test_new_audit_logs_every_step_with_tier_score_and_footprint(caplog):
+    with caplog.at_level(logging.INFO, logger="fairtag.orchestrator"):
+        build_orchestrator(ModelTier.SMALL).analyse_brand(BRAND)
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "tier small, carbon intensity 200.0 gCO2/kWh" in text
+    assert "matched 1 pair(s)" in text
+    assert "equity score" in text
+    assert "saved: report_pending (tier small)" in text
+    assert "g CO2 (estimated, ADR-019)" in text
+
+
+@pytest.mark.parametrize(
+    ("footprint", "expected"),
+    [
+        (None, "not measured"),
+        (Footprint(ModelTier.SMALL, 2.0, 0.05, None, None), "0.0500 Wh, unknown (estimated, ADR-019)"),
+        (Footprint(ModelTier.LARGE, 2.0, 0.05, 400.0, 0.02), "0.0500 Wh, 0.0200 g CO2 (estimated, ADR-019)"),
+    ],
+)
+def test_footprint_text_never_guesses_a_missing_co2(footprint, expected):
+    assert _footprint_text(footprint) == expected

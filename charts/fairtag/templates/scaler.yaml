@@ -1,4 +1,4 @@
-# Scaling/redeployment hook (Person B). The only pod with Kubernetes API
+# Scaling/redeployment hook (Lucía). The only pod with Kubernetes API
 # credentials, and they only allow reading and scaling the allow-listed
 # deployments (default: llm-large). Called by the Carbon Controller.
 apiVersion: v1

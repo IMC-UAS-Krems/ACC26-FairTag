@@ -165,7 +165,7 @@ jobs:
           echo "Grid level is **${{ needs.carbon-gate.outputs.level }}**. The hourly scheduled run retries; use 'Run workflow' with force for urgent fixes." >> "$GITHUB_STEP_SUMMARY"
 
   # Heavy job: only on a GREEN grid (or forced). Runs the AI evaluation suite
-  # against the deployed models once it exists (tests/ai_eval, Person C).
+  # against the deployed models once it exists (tests/ai_eval, Irena).
   ai-eval:
     name: AI evaluation (GREEN only)
     needs: [carbon-gate, deploy]
