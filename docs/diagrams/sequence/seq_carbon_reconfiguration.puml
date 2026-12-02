@@ -43,7 +43,10 @@ loop every 5 minutes
     scal -> k8s : scale llm-large to 1
     k8s -> old : start pod (model from cache)
   else level stays the same
-    cc -> cc : no change
+    opt Scaler has not accepted the replicas for this level yet (e.g. it was restarting)
+      cc -> scal : POST /scale (same replicas again)
+      note right : idempotent: no Kubernetes call\nif nothing changes
+    end
   end
 
   cc -> cc : check zones\n(other zone >= 50 g better,\n2 times in a row, cooldown over?)

@@ -185,7 +185,10 @@ class Orchestrator:
         with measure("audit", tier, signal.intensity, self.settings) as run:
             started = time.perf_counter()
             match = self.matcher.match(products, tier)
-            log.info("matched %d pair(s) in %.1f s (tier %s)", len(match.pairs), time.perf_counter() - started, tier)
+            # Count the energy with the model that really matched (small if llm-large was still loading).
+            run.tier = match.model_tier
+            seconds = time.perf_counter() - started
+            log.info("matched %d pair(s) in %.1f s (tier %s)", len(match.pairs), seconds, match.model_tier)
             score = self.scorer(brand_id, list(match.pairs))
             result = score.to_dict()
             log.info("equity score %s", result.get("score"))

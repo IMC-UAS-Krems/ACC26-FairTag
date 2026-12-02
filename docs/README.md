@@ -65,7 +65,7 @@ The LLM **never calculates a number**: it finds the women's/men's pairs and, in 
         Prometheus (scrapes /metrics) ──► Grafana (dashboards, alerts)
 ```
 
-UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs: [Architecture](architecture.md).
+UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs: [Architecture](architecture.md). Every requirement and SLO traced to its ADR, code and test: [Traceability](traceability.md).
 
 ### Components
 
@@ -170,7 +170,7 @@ Prometheus scrapes every pod annotated with `prometheus.io/scrape`. Grafana load
 
 ## Sustainability results
 
-`TODO: fill in with real measurements for the final submission`
+`TODO: fill in with real measurements for the final submission` (`scripts/slo_test.py` prints the SLO rows, see the [SLO test report](carbon/slo-test-report.md)). What each carbon measure saves and costs: [Sustainability trade-offs](carbon/sustainability.md).
 
 | Scenario | gCO₂e / audit | Latency |
 |---|---|---|
@@ -284,6 +284,8 @@ PlantUML sources (`.puml`) are the reference; the PNGs are rendered from them (`
 
 | Diagram | Source | Image |
 |---|---|---|
+| C4 context (level 1) | [c4_context.puml](diagrams/c4/c4_context.puml) | [PNG](diagrams/c4/c4_context.png) |
+| C4 containers (level 2) | [c4_container.puml](diagrams/c4/c4_container.puml) | [PNG](diagrams/c4/c4_container.png) |
 | Component diagram | [component_diagram.puml](diagrams/component/component_diagram.puml) | [PNG](diagrams/component/component_diagram.png) |
 | Component: Carbon Controller | [carbon_controller_component.puml](diagrams/component/carbon_controller_component.puml) | [PNG](diagrams/component/carbon_controller_component.png) |
 | Use case diagram | [use_case_diagram.puml](diagrams/use%20case/use_case_diagram.puml) | [PNG](diagrams/use%20case/use_case_diagram.png) |
@@ -302,8 +304,9 @@ PlantUML sources (`.puml`) are the reference; the PNGs are rendered from them (`
 docs/                 documentation
 ├── README.md         this file
 ├── architecture.md   specification, use cases, ADRs
+├── traceability.md   requirements and SLOs → ADR, code, tests
 ├── adr/              one file per ADR
-├── carbon/           carbon-aware design and SLO test report
+├── carbon/           carbon-aware design, SLO test report, sustainability trade-offs
 ├── data-ai/          data and AI design, sample audit JSON
 └── diagrams/         UML diagrams (PlantUML + PNG)
 services/             one folder per service (api, carbon, scaler, frontend), each with its own Dockerfile
