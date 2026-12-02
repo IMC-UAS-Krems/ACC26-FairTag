@@ -5,7 +5,7 @@
 
 ## Context
 
-The Checkpoint 1 diagrams showed two stores, "Brand Catalogues DB" and "Reports DB". The Helm chart runs one PostgreSQL database (`fairtag`, persistent volume, ADR-014). The professor asked us to keep one database and draw it that way.
+The Checkpoint 1 diagrams showed two stores, "Brand Catalogues DB" and "Reports DB". The Helm chart runs one PostgreSQL database (`fairtag`, persistent volume, ADR-007). The professor asked us to keep one database and draw it that way.
 
 ## Options
 

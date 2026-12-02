@@ -88,7 +88,7 @@ Product catalogues contain unstructured text and can have different formats depe
 
 ### Hand-collected Product Data (updated 29.11.2026, ADR-023)
 
-Scraping scripts were blocked by the shops, so we collected real product pages by hand (Uniqlo, H&M, Bershka) and generate larger synthetic catalogues from this data. Both are loaded into the database by the ingestion step.
+Scraping scripts were blocked by the shops, so we collected real product pages by hand (Uniqlo, Bershka; H&M collected but not loaded, see ADR-023) and generate larger synthetic catalogues from this data. Both are loaded into the database by the ingestion step.
 
 ---
 
