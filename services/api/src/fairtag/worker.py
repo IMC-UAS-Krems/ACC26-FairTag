@@ -1,4 +1,4 @@
-"""Report worker: entrypoint for the Kubernetes CronJob (UC2 / F6).
+"""Report worker: entrypoint for the Kubernetes CronJob (UC2 / F6), and the wiring (owner: Lucía).
 
 Same image as the API, different command: `python -m fairtag.worker`.
 It asks the Carbon Controller for the level once (GET /carbon/status), derives
@@ -6,6 +6,9 @@ from it whether queued work may run now and which model tier to use, then lets
 the orchestrator process the PENDING reports. The orchestrator runs in every
 level: outside GREEN it still makes reports that waited 24 h, with the small
 model (carbon-design.md).
+
+build_orchestrator() connects the orchestrator to the real collaborators; the
+API uses it too (one orchestrator per process).
 """
 
 import logging
@@ -17,7 +20,11 @@ import httpx
 
 from fairtag.config import Settings, get_settings
 from fairtag.domain import ModelTier
+from fairtag.matching import MatchingAgent
 from fairtag.orchestrator import Orchestrator
+from fairtag.report_generator import PlotlyReportGenerator
+from fairtag.scoring import score_catalogue
+from fairtag.storage import build_stores
 
 log = logging.getLogger("fairtag.worker")
 
@@ -71,12 +78,33 @@ def _intensity(value: object) -> float | None:
     return float(value)
 
 
-def build_orchestrator(settings: Settings) -> Orchestrator | None:
-    """Wire the orchestrator with the real Reports DB and report generator.
+class HttpCarbonPolicy:
+    """The orchestrator's CarbonPolicy: asks the Carbon Controller on every new audit."""
 
-    Returns None until the Reports DB (Irena) exists; then the worker does nothing.
+    def __init__(self, settings: Settings, client: httpx.Client) -> None:
+        self.settings = settings
+        self.client = client
+
+    def signal(self) -> CarbonSignal:
+        return carbon_signal(self.settings, self.client)
+
+
+def build_orchestrator(settings: Settings) -> Orchestrator:
+    """Wire the orchestrator with the real database, Carbon Controller, LLMs and report generator.
+
+    Connects to the database (and creates the tables if missing), so it raises
+    when the database cannot be reached; the API then answers 503 and tries again.
     """
-    return None
+    catalogues, reports = build_stores(settings)
+    return Orchestrator(
+        settings=settings,
+        reports=reports,
+        catalogues=catalogues,
+        carbon=HttpCarbonPolicy(settings, httpx.Client(timeout=settings.http_timeout_s)),
+        matcher=MatchingAgent.from_settings(settings),
+        scorer=score_catalogue,
+        report_generator=PlotlyReportGenerator.from_settings(settings),
+    )
 
 
 def main(
@@ -86,9 +114,6 @@ def main(
 ) -> int:
     settings = settings or get_settings()
     orchestrator = orchestrator or build_orchestrator(settings)
-    if orchestrator is None:
-        log.info("no Reports DB connected yet; nothing to process")
-        return 0
     # Our own client is closed at the end; a client passed in (tests) stays open.
     with nullcontext(client) if client else httpx.Client(timeout=settings.http_timeout_s) as carbon:
         signal = carbon_signal(settings, carbon)
