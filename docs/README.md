@@ -313,7 +313,8 @@ docs/                 documentation
 └── diagrams/         UML diagrams (PlantUML + PNG)
 services/             one folder per service (api, carbon, scaler, frontend), each with its own Dockerfile
 tests/                tests (run by CI, ≥ 90 % coverage)
-scripts/              helper scripts (local CI, minikube zones, port forwarding, carbon gate)
+scripts/              helper scripts (local CI, minikube zones, port forwarding, carbon gate, carbon demo, SLO test, CO₂ estimate)
+data/                 raw catalogues collected by hand (Bershka, Uniqlo) and synthetic ones, each with a format.yaml and a ground truth
 charts/fairtag/       Helm chart (Kubernetes manifests, Grafana dashboards, alert rules)
 .github/workflows/    CI/CD pipelines (ci, pr-title, release, cd)
 docker-compose.yml    local development setup
@@ -333,7 +334,7 @@ docker-compose.yml    local development setup
 - Write the sustainability trade-offs section
 - Build the simulation harness and live demo script
 - Define the carbon metrics and carbon Grafana panels
-- Build the report generator (Plotly charts and suggestions only; B handles storage and serving)
+- Build the report generator (Plotly charts and a short LLM comment per chart, no price suggestions, ADR-021; Lucía handles storage and serving)
 - Build the Streamlit frontend: login via API key, catalogue selection, score view, report view, pending-report status, carbon banner, past audits
 - Draft the C4 context/container diagram and the requirements traceability table
 - ADRs: carbon policy, model tiering, Electricity Maps + fallback, frontend stack, report generation
@@ -348,7 +349,7 @@ docker-compose.yml    local development setup
 - Write the Kubernetes manifests (deployments, services, persistent volume for the DB, CronJob manifest)
 - Write the Dockerfiles, Helm chart and a docker compose setup for local development
 - Set up CI/CD with GitHub Actions (test → build → deploy), wiring in everyone's tests
-- Implement the scaling/redeployment hook with RBAC (the endpoint A's controller calls)
+- Implement the scaling/redeployment hook with RBAC (the endpoint Jessica's Carbon Controller calls)
 - Measure availability and switch time during redeployment (N8): request success rate and downtime while the workload moves
 - Run a load and scalability test (N2): catalogues up to 10,000 products, 1–3 replicas, latency under load (e.g. Locust or k6)
 - Set up Prometheus and Grafana: system-health panels, and provisioning of everyone's panels from JSON
@@ -358,12 +359,12 @@ docker-compose.yml    local development setup
 - ADRs: Kubernetes, CI/CD, monitoring, auth
 - Diagrams: deployment diagram; sequences "Deploy new version" and "Monitoring alert"
 - Own tests
-- Stretch goal (only if time allows): infrastructure-level carbon estimate (Kepler or Cloud Carbon Footprint) to complement A's CO₂ estimates
+- Stretch goal (only if time allows): infrastructure-level carbon estimate (Kepler or Cloud Carbon Footprint) to complement Jessica's CO₂ estimates
 
 ### Irena Shaleva: Data and AI agent
 - Generate synthetic catalogues from the small real dataset
 - Label the ground-truth women's/men's pairs in the synthetic catalogues, for evaluating the matching
-- Build catalogue ingestion: read brand catalogues in any format, validate them (product, price, materials, gender) and load them into the database (F1)
+- Build catalogue ingestion: read brand catalogues in their own format (one `format.yaml` per brand, ADR-023), validate them (product, price, materials, gender) and load them into the database (F1)
 - Build the named matching agent (internal steps visible) with large and small LLM via Ollama, with the model tier exposed as a parameter
 - Make the matching output robust: validate the LLM's pair list against a fixed JSON format and fall back when the answer is invalid
 - Build the deterministic scoring service with determinism tests (N1)
@@ -372,7 +373,7 @@ docker-compose.yml    local development setup
 - Implement the cache layer (existing audits are never recomputed)
 - Build the AI evaluation suite (`tests/ai_eval`): F1 of the large and small model against the ground truth (S5), run by CD on a GREEN grid
 - Emit AI metrics (matching confidence, duration, model used, score distribution) and define the AI Grafana panels (`ai.json`)
-- Publish a sample JSON of a score and pair list early, so A can build the report and frontend against it
+- Publish a sample JSON of a score and pair list early, so Jessica can build the report and frontend against it
 - Replace the README scoring example with a real one from the synthetic data
 - ADRs: data generation, LLM matching with deterministic scoring, storage; review ADR-005 and ADR-006 from Checkpoint 1
 - Diagrams: domain-model class diagram; sequences "Request audit report" and "Retrieve cached report" (one database); re-render the PNGs
