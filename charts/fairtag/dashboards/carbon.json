@@ -551,33 +551,198 @@
       "id": 14
     },
     {
-      "type": "text",
-      "title": "after #14",
-      "description": "Placeholder: fairtag_audits_total (labels tier, cache_hit) is not on main yet.",
+      "type": "bargauge",
+      "title": "Audits by model tier and cache hit (time range)",
+      "description": "fairtag_audits_total from analyse_brand(): a cache hit runs no LLM at all (ADR-004).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "gridPos": {
-        "h": 4,
-        "w": 24,
+        "h": 8,
+        "w": 12,
         "x": 0,
         "y": 24
       },
-      "options": {
-        "mode": "markdown",
-        "content": "Audits by model tier and cache hit (`fairtag_audits_total`) will be added here after #14 is merged."
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (tier, cache_hit) (increase(fairtag_audits_total[$__range]))",
+          "legendFormat": "{{tier}} · cache {{cache_hit}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
       },
+      "options": {},
       "id": 15
     },
     {
+      "type": "timeseries",
+      "title": "Audits per 5 min",
+      "description": "fairtag_audits_total, per model tier.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (tier) (increase(fairtag_audits_total[5m]))",
+          "legendFormat": "{{tier}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {},
+      "id": 17
+    },
+    {
       "type": "row",
-      "title": "CO2 per audit (CodeCarbon)",
+      "title": "CO2 per audit and report (estimated, ADR-019)",
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 28
+        "y": 32
       },
       "panels": [],
       "id": 16
+    },
+    {
+      "type": "bargauge",
+      "title": "Average CO2 per run (time range)",
+      "description": "fairtag_co2_grams_per_run, per kind (audit/report) and tier. Estimated: power of the tier x time x carbon intensity of that moment (ADR-019), not measured.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 33
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (kind, tier) (increase(fairtag_co2_grams_per_run_sum[$__range])) / sum by (kind, tier) (increase(fairtag_co2_grams_per_run_count[$__range]))",
+          "legendFormat": "{{kind}} · {{tier}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "massg",
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {},
+      "id": 18
+    },
+    {
+      "type": "timeseries",
+      "title": "CO2 over time",
+      "description": "fairtag_co2_grams_total per 5 min, per kind and tier. Estimated: power of the tier x time x carbon intensity of that moment (ADR-019), not measured.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 33
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (kind, tier) (increase(fairtag_co2_grams_total[5m]))",
+          "legendFormat": "{{kind}} · {{tier}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "massg",
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {},
+      "id": 19
+    },
+    {
+      "type": "stat",
+      "title": "Energy and CO2 (time range)",
+      "description": "fairtag_energy_wh_total and fairtag_co2_grams_total in the selected time range. Estimated: power of the tier x time x carbon intensity of that moment (ADR-019), not measured.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 33
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum(increase(fairtag_energy_wh_total[$__range]))",
+          "legendFormat": "energy (Wh)"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "sum(increase(fairtag_co2_grams_total[$__range]))",
+          "legendFormat": "CO2 (g)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {},
+      "id": 20
     }
   ],
   "templating": {

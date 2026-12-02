@@ -6,28 +6,42 @@
 The page, top to bottom:
     sidebar           log in with the API key, log out (demo: switch for the grid level)
     1. carbon banner  GET /carbon/status, green / amber / red
-    2. catalogue      GET /brands, button "Start audit" -> POST /audits
+    2. catalogue      GET /brands, button "Start audit" -> POST /audits; while the audit is
+                      still running (202 "running" or a timeout) the page asks again by itself
     3. result         overall score and score per product type, then either the 3 report
-                      charts with their comments, or "Report scheduled for greener energy"
+                      charts with their comments, "Report scheduled for greener energy",
+                      or that the report failed (the score stays valid)
     4. pairs          fair_price_w only as "price at which the gap would be 0"
-    5. past audits    GET /audits
+    5. past audits    GET /audits, "Open audit" shows a stored audit again (GET /audits/{id})
 
 Design notes:
 - No logic of its own: texts come from views.py, data from api_client.py.
 - Streamlit runs this file again on every click. What must survive a click (the
   client holding the key, the current audit) is kept in st.session_state, in memory only.
 - The client is made by `make_backend(api_key)` from the session state, so tests
-  can pass a fake. Default: api_client.build_client.
+  can pass a fake. Default: api_client.build_client. Tests can also set `sleep`
+  and `max_wait_s` there, so waiting for a running audit takes no time.
 """
 
+import time
 from dataclasses import asdict
 
 import streamlit as st
 
 from fairtag_frontend import views
-from fairtag_frontend.api_client import LEVELS, Audit, AuthError, FrontendError, NotAvailable, build_client
+from fairtag_frontend.api_client import (
+    FAILED,
+    LEVELS,
+    Audit,
+    AuditRunning,
+    AuthError,
+    FrontendError,
+    NotAvailable,
+    build_client,
+)
 
 SESSION_KEYS = ("backend", "brands", "audit")  # forgotten on log out
+MAX_WAIT_S = 30 * 60  # the page stops asking after this; the audit itself can still finish on the server
 # Narrow number columns, so the last one ("price at which the gap would be 0") is visible without scrolling.
 PAIR_COLUMNS = {
     "product type": st.column_config.TextColumn(width="small"),
@@ -84,11 +98,32 @@ def catalogue_part(backend) -> None:
         st.caption("The brand list is not available from the API yet.")
     st.caption("Your API key belongs to one brand, so you only see your own data.")
     if st.button("Start audit", key="start_audit", type="primary"):
-        try:
-            with st.spinner("Matching women's and men's products. This can take a few minutes."):
-                st.session_state.audit = backend.start_audit()
-        except FrontendError as exc:
-            st.error(f"The audit failed: {exc}")
+        st.session_state.pop("audit", None)
+        run_audit(backend)
+
+
+def run_audit(backend) -> None:
+    """POST /audits until the audit comes back. "Running" (202 or a timeout) is not an error:
+    the server keeps matching, so the page waits Retry-After and asks again (review 01.12., point 2)."""
+    state = st.session_state
+    sleep, max_wait_s = state.get("sleep", time.sleep), state.get("max_wait_s", MAX_WAIT_S)
+    note, waited_s = st.empty(), 0
+    with st.spinner("Matching women's and men's products. This can take a few minutes."):
+        while True:
+            try:
+                state.audit = backend.start_audit()
+                break
+            except AuditRunning as exc:
+                if waited_s >= max_wait_s:
+                    note.warning(views.gave_up_message(waited_s))
+                    return
+                note.info(views.running_message(exc.retry_after_s, waited_s))
+                sleep(exc.retry_after_s)
+                waited_s += exc.retry_after_s
+            except FrontendError as exc:
+                note.error(f"The audit failed: {exc}")
+                return
+    note.empty()
 
 
 def result_part(backend, audit: Audit, level: str) -> None:
@@ -102,6 +137,8 @@ def result_part(backend, audit: Audit, level: str) -> None:
 
     if audit.report:
         report_part(audit.report)
+    elif audit.status == FAILED:  # the report CronJob gave up; no "Check again", it would not change
+        st.warning(views.FAILED_MESSAGE)
     else:
         st.info(views.pending_message(level, audit.waiting_s))
         if st.button("Check again", key="check_report"):
@@ -139,8 +176,22 @@ def past_audits_part(backend) -> None:
     else:
         if past:
             st.dataframe([asdict(p) for p in past], hide_index=True)
+            open_past_audit(backend, past)
         else:
             st.caption("No audits yet.")
+
+
+def open_past_audit(backend, past) -> None:
+    """Show a stored audit again, with its report if it has one (no new matching)."""
+    labels = {views.past_audit_label(p): p.audit_id for p in past}
+    choice = st.selectbox("Open a past audit", list(labels), key="past_audit")
+    if st.button("Open audit", key="open_audit"):
+        try:
+            st.session_state.audit = backend.open_audit(labels[choice])
+        except FrontendError as exc:
+            st.error(str(exc))
+        else:
+            st.rerun()
 
 
 # ------------------------------------------------------------------ page
