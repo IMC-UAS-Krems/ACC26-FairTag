@@ -1,0 +1,72 @@
+@startuml c4_context
+' C4 level 1: FairTag and the people and systems around it (owner: Jessica).
+!include <C4/C4_Context>
+skinparam shadowing false
+skinparam TitleFontStyle bold
+skinparam TitleFontSize 14
+' Same look as the other diagrams in docs/diagrams: white boxes, dark grey lines, externals light grey.
+skinparam rectangle<<person>> {
+  BackgroundColor #FFFFFF
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam rectangle<<external_person>> {
+  BackgroundColor #F5F5F5
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam rectangle<<system>> {
+  BackgroundColor #FFFFFF
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam rectangle<<external_system>> {
+  BackgroundColor #F5F5F5
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam rectangle<<container>> {
+  BackgroundColor #FFFFFF
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam database<<container>> {
+  BackgroundColor #FFFFFF
+  FontColor #000000
+  BorderColor #333333
+  StereotypeFontColor #666666
+}
+skinparam arrow {
+  Color #333333
+  FontColor #333333
+}
+title FairTag – System context (C4 level 1)
+LAYOUT_TOP_DOWN
+
+Person(manager, "Pricing manager", "Works for a fashion brand. Checks whether the brand charges women more for the same garment (pink tax).")
+Person_Ext(client, "API client", "Another system of the brand that calls the FairTag API with its API key.")
+Person(team, "FairTag team (DevOps)", "Deploys FairTag, watches the dashboards and alerts.")
+
+System(fairtag, "FairTag", "Pairs women's and men's products of one brand, computes a pricing equity score from price and material, and writes a report. Runs heavy AI work only when the grid is clean.")
+
+System_Ext(em, "Electricity Maps", "Carbon intensity of the power grid per zone (gCO2/kWh). Simulated values if it does not answer.")
+System_Ext(gh, "GitHub", "Repository, pull requests, GitHub Actions (CI/CD on a self-hosted runner).")
+
+Rel(manager, fairtag, "Starts an audit, reads score and report", "HTTPS, browser")
+Rel(client, fairtag, "Starts audits, fetches results", "REST, X-API-Key")
+Rel(team, fairtag, "Watches system, AI and carbon dashboards", "Grafana")
+Rel(fairtag, em, "Reads carbon intensity every 5 min", "REST")
+Rel(gh, fairtag, "Tests, builds and deploys new versions (carbon gate: no deploy on RED)", "Helm")
+Rel(team, gh, "Pull requests, reviews")
+legend right
+  <b>Notation (C4 level 1)</b>
+  white box: part of FairTag, or a person who uses it
+  grey box: outside FairTag (external person or system)
+  arrow: who calls whom, with the protocol in [brackets]
+endlegend
+@enduml
