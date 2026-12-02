@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 25.11.2026
+- **Implementation (02.12.2026):** Done: `fairtag/energy.py` (#20), wired into the report CronJob (#20) and into `analyse_brand()` (#22), shown in the carbon dashboard.
 
 ## Context
 
@@ -39,7 +40,7 @@ We use option 5 (after Ivan's feedback).
 
 **Advantages**
 - No dependency conflict: the services stay as they are.
-- Every report (and, once wired, every audit) has a CO₂ value, and it uses the real intensity of that moment and zone.
+- Every audit and every report has a CO₂ value, and it uses the real intensity of that moment and zone.
 - Idle and switching energy is not forgotten.
 - The formula is simple, so everyone in the team can explain and check it.
 
@@ -55,7 +56,8 @@ Without numbers, we could only claim that the system saves CO₂. With this appr
 
 ## Consequences
 
-- `fairtag.energy.measure()` wraps every report in the report CronJob. Wrapping every audit in `analyse_brand()` is planned (owner: Lucía).
+- `fairtag.energy.measure()` wraps every report in the report CronJob (the saved report keeps its footprint, because the CronJob pod is not scraped) and every new audit in `analyse_brand()` (#22; the API pod is scraped, so the metrics are enough). A cache hit runs no LLM and is not measured.
+- The carbon Grafana dashboard shows the estimate in the row "CO2 per audit and report (estimated, ADR-019)".
 - The Carbon Controller provides the intensity and the metrics for the idle estimate.
 - The SLO test report has a table with the CO₂ results, clearly marked as estimated, and a section with the limits of the estimate.
 - An infrastructure-level estimate with Kepler (stretch goal in the infrastructure part) could later be compared with our numbers.

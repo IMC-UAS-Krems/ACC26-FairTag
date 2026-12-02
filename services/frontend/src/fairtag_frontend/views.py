@@ -23,6 +23,10 @@ NO_SCORE_MESSAGE = (
     "No comparable women's and men's products were found in this catalogue, so there is no score. "
     "FairTag can only compare products of the same type and quality."
 )
+FAILED_MESSAGE = (
+    "The full report could not be made: it failed 3 times, so FairTag stopped trying. "
+    "The score and the pairs below are still valid. A new catalogue import gets a new report."
+)
 NUMBER_COLUMNS = ("women's price", "men's price", "gap %")  # short numbers: narrow columns
 FALLBACK_MODEL = "none (fallback)"  # report_generator.FALLBACK_MODEL; a test keeps the two equal
 
@@ -51,6 +55,29 @@ def pending_message(level: str, waiting_s: int | None) -> str:
             "is written later, when the grid is GREEN (at the latest after 24 h)."
         )
     return text if waiting_s is None else f"{text} Waiting for {format_waiting(waiting_s)}."
+
+
+def running_message(retry_after_s: int, waited_s: int = 0) -> str:
+    """The audit is still matching on the server: the page waits and asks again by itself."""
+    text = (
+        "Audit running: matching the women's and men's products takes a few minutes. "
+        f"This page asks again every {retry_after_s} s and shows the result when it is ready."
+    )
+    return f"{text} Waiting for {format_waiting(waited_s)} so far." if waited_s else text
+
+
+def gave_up_message(waited_s: int) -> str:
+    """The page stopped asking; the audit itself may still finish on the server."""
+    return (
+        f"No result after {format_waiting(waited_s)}. The audit may still finish on the server: "
+        'click "Start audit" again later, a finished audit comes from the cache at once.'
+    )
+
+
+def past_audit_label(audit) -> str:
+    """One line per past audit in the "Open audit" list: date, status and score."""
+    score = "no score" if audit.score is None else f"score {audit.score:.2f}"
+    return f"{audit.created_at[:16].replace('T', ' ')} · {audit.status} · {score} · {audit.audit_id[:8]}"
 
 
 def comment_author(model: str) -> str:
