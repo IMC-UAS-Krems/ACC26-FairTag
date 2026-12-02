@@ -355,3 +355,43 @@ def test_get_report_of_pending_audit_answers_202_with_the_waiting_time(orchestra
     resp = client.get("/audits/a1/report", headers=AUTH)
     assert resp.status_code == 202
     assert resp.json() == {"audit_id": "a1", "status": "report_pending", "waiting_s": 5400}
+
+
+# ------------------------------------------------------------------ live logs
+
+
+def test_every_response_carries_a_request_id():
+    assert client.get("/health").headers["X-Request-ID"]
+
+
+def test_the_callers_request_id_is_sent_back(orchestrator):
+    resp = client.post("/audits", headers={**AUTH, "X-Request-ID": "demo-42"})
+    assert resp.headers["X-Request-ID"] == "demo-42"
+
+
+def test_audit_requests_log_a_start_and_an_end_line_with_status_and_brand(orchestrator, caplog):
+    with caplog.at_level(logging.INFO, logger="fairtag.api"):
+        client.post("/audits", headers=AUTH)
+    messages = [r.getMessage() for r in caplog.records if r.name == "fairtag.api"]
+    assert "POST /audits started" in messages
+    assert any(m.startswith("POST /audits 200 in ") and f"(brand {BRAND!r})" in m for m in messages)
+
+
+def test_a_rejected_key_is_logged_without_a_brand(orchestrator, caplog):
+    with caplog.at_level(logging.INFO, logger="fairtag.api"):
+        client.get("/audits", headers={"X-API-Key": "wrong"})
+    assert any("GET /audits 401" in r.getMessage() and "(brand None)" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("path", ["/health", "/metrics"])
+def test_probes_and_scrapes_are_not_logged(path, caplog):
+    with caplog.at_level(logging.INFO, logger="fairtag.api"):
+        client.get(path)
+    assert not [r for r in caplog.records if r.name == "fairtag.api" and path in r.getMessage()]
+
+
+def test_an_audit_already_running_is_logged(orchestrator, caplog):
+    orchestrator.error = AuditRunning("an audit of brand 'demo-basics' is running")
+    with caplog.at_level(logging.INFO, logger="fairtag.api"):
+        client.post("/audits", headers=AUTH)
+    assert any("answered 202 running" in r.getMessage() for r in caplog.records)

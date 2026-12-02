@@ -29,6 +29,8 @@ Design notes:
   - If the full report fails on a GREEN grid, the audit is saved as
     REPORT_PENDING instead: the user still gets the score and the CronJob retries.
   - The real collaborators are wired in fairtag.worker.build_orchestrator().
+  - Live view: every step of an audit writes one INFO line (with the request id
+    from fairtag.logs), and fairtag_audits_in_progress shows the audits matching now.
 """
 
 import logging
@@ -39,11 +41,11 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Protocol
 
-from prometheus_client import Counter
+from prometheus_client import Counter, Gauge
 
 from fairtag.config import Settings
 from fairtag.domain import AuditRecord, AuditStatus, BrandInfo, ModelTier, Pair
-from fairtag.energy import measure
+from fairtag.energy import Footprint, measure
 from fairtag.interfaces import CatalogueStore, Matcher, ReportStore
 from fairtag.reports import REPORT_FAILURES, ReportGenerator
 from fairtag.scoring import CatalogueScore
@@ -55,6 +57,15 @@ log = logging.getLogger("fairtag.orchestrator")
 
 # Promised in api-spec.md, proposed in data-ai-design.md; Grafana compares GREEN / RED / cache hits.
 AUDITS = Counter("fairtag_audits_total", "Audits answered by analyse_brand()", ["tier", "cache_hit"])
+IN_PROGRESS = Gauge("fairtag_audits_in_progress", "Audits matching right now (live view in Grafana)")
+
+
+def _footprint_text(footprint: Footprint | None) -> str:
+    """'0.0123 Wh, 0.0051 g CO2 (estimated)' for the log; CO2 is 'unknown' without an intensity."""
+    if footprint is None:
+        return "not measured"
+    co2 = "unknown" if footprint.co2_g is None else f"{footprint.co2_g:.4f} g CO2"
+    return f"{footprint.energy_wh:.4f} Wh, {co2} (estimated, ADR-019)"
 
 
 class OrchestratorError(Exception):
@@ -152,9 +163,11 @@ class Orchestrator:
             if key in self._running:
                 raise AuditRunning(f"an audit of brand {brand_id!r} is running, try again shortly")
             self._running.add(key)
+        IN_PROGRESS.inc()
         try:
             return self._new_audit(brand_id, version)
         finally:
+            IN_PROGRESS.dec()
             with self._running_lock:
                 self._running.discard(key)
 
@@ -164,13 +177,21 @@ class Orchestrator:
         signal = self.carbon.signal()
         tier = signal.tier
         products = self._catalogue(self.catalogues.load_products, brand_id)
+        log.info(
+            "audit of brand %r: %d products, catalogue %s, tier %s, carbon intensity %s gCO2/kWh",
+            brand_id, len(products), version, tier, signal.intensity,
+        )  # fmt: skip
         # Energy and CO2 of the whole run (ADR-019); the API pod is scraped, so the metrics are enough.
         with measure("audit", tier, signal.intensity, self.settings) as run:
+            started = time.perf_counter()
             match = self.matcher.match(products, tier)
             # Count the energy with the model that really matched (small if llm-large was still loading).
             run.tier = match.model_tier
+            seconds = time.perf_counter() - started
+            log.info("matched %d pair(s) in %.1f s (tier %s)", len(match.pairs), seconds, match.model_tier)
             score = self.scorer(brand_id, list(match.pairs))
             result = score.to_dict()
+            log.info("equity score %s", result.get("score"))
 
             # 5. Full report only on GREEN; otherwise the CronJob makes it later.
             report = self._full_report(brand_id, result, tier) if tier == ModelTier.LARGE else None
@@ -182,6 +203,7 @@ class Orchestrator:
             raise OrchestratorError(f"audit {audit_id!r} was saved but cannot be read back")
         AUDITS.labels(record.model_tier, "false").inc()
         log.info("audit %s of brand %r saved: %s (tier %s)", audit_id, brand_id, status, record.model_tier)
+        log.info("footprint of audit %s: %s", audit_id, _footprint_text(run.footprint))
         return record
 
     @staticmethod

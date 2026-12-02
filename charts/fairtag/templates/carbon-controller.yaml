@@ -1,4 +1,4 @@
-# Carbon Controller (Person A). Exactly ONE instance: it holds the hysteresis
+# Carbon Controller (Jessica). Exactly ONE instance: it holds the hysteresis
 # state and decides scaling; two copies would contradict each other.
 apiVersion: apps/v1
 kind: Deployment

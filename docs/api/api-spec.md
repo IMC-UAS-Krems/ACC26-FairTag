@@ -15,6 +15,11 @@ is the short version to agree on first.
   always comes from the key, never from the request. For the demo there is one
   key per demo brand. Keys live in the Kubernetes Secret `fairtag-secrets`
   as `API_KEYS="key:brand,key:brand"` (ADR-022).
+- **Request id.** Every answer has the header `X-Request-ID`. A caller may send
+  its own (up to 64 characters); otherwise the API makes one. The API and
+  orchestrator log lines of that request carry the same id, so
+  `kubectl logs -f deploy/fairtag-api -n fairtag | grep <id>` shows one request
+  from start to end.
 - **A brand only sees its own data.** An audit of another brand answers `404`,
   exactly like an unknown id, so a brand cannot find out which audit ids of
   other brands exist.

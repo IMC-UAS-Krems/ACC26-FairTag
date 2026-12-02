@@ -17,6 +17,10 @@ Design notes:
   - Only this module maps errors to HTTP status codes; the orchestrator raises
     its own exceptions.
   - Stateless: nothing is kept between requests, so 1-3 replicas can run (N2).
+  - Live logs: every audit route logs a start and an end line with the same
+    request id (fairtag.logs), also sent back as X-Request-ID. Probes and
+    Prometheus scrapes are not logged: they come every few seconds and would
+    hide what matters.
 """
 
 import hmac
@@ -34,11 +38,13 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_
 
 from fairtag.config import get_settings
 from fairtag.domain import AuditStatus
+from fairtag.logs import new_request_id, request_id, setup_logging
 from fairtag.orchestrator import AuditNotFound, AuditRunning, BrandNotFound, Orchestrator, ReportFailed
 from fairtag.reports import update_queue_metrics
 from fairtag.scoring import ScoringError
 from fairtag.worker import build_orchestrator
 
+setup_logging()  # before anything logs; uvicorn only configures its own loggers
 log = logging.getLogger("fairtag.api")
 settings = get_settings()
 RETRY_AFTER_S = 30  # "audit running": the frontend asks again after this; matching takes minutes
@@ -55,6 +61,8 @@ LATENCY = Histogram(
     ["method", "path"],
 )
 UNMATCHED_PATH = "unmatched"  # label for unknown URLs, so scanners cannot create one time series per URL
+QUIET_PATHS = {"/health", "/metrics"}  # called every few seconds by Kubernetes and Prometheus: not logged
+REQUEST_ID_HEADER = "X-Request-ID"
 
 
 class ApiKeyError(ValueError):
@@ -62,15 +70,30 @@ class ApiKeyError(ValueError):
 
 
 @app.middleware("http")
-async def record_metrics(request: Request, call_next):
-    start = time.perf_counter()
-    response = await call_next(request)
-    route = request.scope.get("route")
-    path = route.path if route else UNMATCHED_PATH  # "/audits/{audit_id}", not one label per audit id
-    if path != "/metrics":  # don't measure Prometheus scraping itself
-        LATENCY.labels(request.method, path).observe(time.perf_counter() - start)
-        REQUESTS.labels(request.method, path, str(response.status_code)).inc()
-    return response
+async def observe_request(request: Request, call_next):
+    """Request id, one log line at the start and one at the end, and the HTTP metrics."""
+    token = request_id.set(new_request_id(request.headers.get(REQUEST_ID_HEADER)))
+    quiet = request.url.path in QUIET_PATHS
+    try:
+        if not quiet:
+            log.info("%s %s started", request.method, request.url.path)
+        start = time.perf_counter()
+        response = await call_next(request)
+        elapsed = time.perf_counter() - start
+        route = request.scope.get("route")
+        path = route.path if route else UNMATCHED_PATH  # "/audits/{audit_id}", not one label per audit id
+        if path != "/metrics":  # don't measure Prometheus scraping itself
+            LATENCY.labels(request.method, path).observe(elapsed)
+            REQUESTS.labels(request.method, path, str(response.status_code)).inc()
+        if not quiet:
+            brand = getattr(request.state, "brand_id", None)  # set by caller_brand() once the key is checked
+            log.info(
+                "%s %s %d in %.1f s (brand %r)", request.method, request.url.path, response.status_code, elapsed, brand
+            )
+        response.headers[REQUEST_ID_HEADER] = request_id.get()
+        return response
+    finally:
+        request_id.reset(token)
 
 
 # ------------------------------------------------------------------ auth
@@ -98,6 +121,7 @@ def get_api_keys() -> dict[str, str]:
 
 
 def caller_brand(
+    request: Request,
     api_key: Annotated[str | None, Security(APIKeyHeader(name="X-API-Key", auto_error=False))],
     keys: Annotated[dict[str, str], Depends(get_api_keys)],
 ) -> str:
@@ -105,6 +129,7 @@ def caller_brand(
     if api_key:
         for key, brand in keys.items():
             if hmac.compare_digest(key.encode(), api_key.encode()):  # constant time: no timing hint about keys
+                request.state.brand_id = brand  # for the end-of-request log line
                 return brand
     raise HTTPException(401, "missing or unknown API key", headers={"WWW-Authenticate": "X-API-Key"})
 
@@ -148,6 +173,7 @@ def report_failed(request: Request, exc: ReportFailed) -> JSONResponse:
 @app.exception_handler(AuditRunning)
 def audit_running(request: Request, exc: AuditRunning) -> JSONResponse:
     """Not an error: the first request is still matching. Never stored, so AuditStatus has no 'running'."""
+    log.info("%s; answered 202 running", exc)
     return JSONResponse(
         {"status": "running", "detail": str(exc)}, status_code=202, headers={"Retry-After": str(RETRY_AFTER_S)}
     )
