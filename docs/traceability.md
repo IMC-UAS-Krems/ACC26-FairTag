@@ -9,7 +9,7 @@ repository root; `api/` means `services/api/src/fairtag/`.
 
 How to read the last column: **unit** = runs in CI on every pull request
 (coverage ≥ 90 %), **AI eval** = `tests/ai_eval`, runs in CD on a GREEN grid,
-**SLO** = `tests/slo/slo_test.py` against the running cluster
+**SLO** = `scripts/slo_test.py` against the running cluster
 ([SLO test report](carbon/slo-test-report.md)), **demo** = shown live with
 `scripts/carbon_demo.py` and Grafana.
 
