@@ -26,4 +26,5 @@ USER 10001
 
 EXPOSE 8000
 
-CMD ["uvicorn", "fairtag.api:app", "--host", "0.0.0.0", "--port", "8000"]
+# No access log: fairtag.api logs every audit request with its request id; probes stay quiet.
+CMD ["uvicorn", "fairtag.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
