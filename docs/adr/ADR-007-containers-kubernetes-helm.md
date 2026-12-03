@@ -32,7 +32,7 @@ We use option 4.
 - One Helm chart, `charts/fairtag`, renders all objects. Every value that can change (models, ports, thresholds, resources) is in `values.yaml`.
 - Docker Compose stays for local development without Kubernetes.
 
-**Storage: PersistentVolumeClaims.** All state lives in PostgreSQL, a StatefulSet (`postgres-0`) with a 1 GiB volume and `pg_isready` checks. Each Ollama deployment has its own model cache: `llm-small-models` (2 GiB) and `llm-large-models` (5 GiB). At startup the container pulls its model, which takes no time if it is already on the volume; the pod is Ready only once the model is on disk. The model volumes are kept on `helm uninstall`. Deployments with a volume use the `Recreate` strategy, because a ReadWriteOnce volume can only be attached to one pod at a time.
+**Storage: PersistentVolumeClaims.** All state lives in PostgreSQL, a StatefulSet (`postgres-0`) with a 1 GiB volume and `pg_isready` checks (5 s timeout, restart only after 1 minute without an answer, so a laptop CPU busy with the LLM does not restart a healthy database). Each Ollama deployment has its own model cache: `llm-small-models` (2 GiB) and `llm-large-models` (5 GiB). At startup the container pulls its model, which takes no time if it is already on the volume; the pod is Ready only once the model is on disk. The model volumes are kept on `helm uninstall`. Deployments with a volume use the `Recreate` strategy, because a ReadWriteOnce volume can only be attached to one pod at a time.
 
 ## Trade-offs
 
