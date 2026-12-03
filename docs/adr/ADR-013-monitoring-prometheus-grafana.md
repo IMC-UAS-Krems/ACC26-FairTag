@@ -37,7 +37,7 @@ We use option 3.
 - Prometheus stores data in an `emptyDir`, so metrics are lost if its pod restarts (retention 7 days otherwise).
 - Changes made in the Grafana UI are lost unless they are exported to the repository.
 - No node/container CPU metrics (would need kube-state-metrics or cAdvisor scraping).
-- The Pushgateway keeps only the last pushed value per job; the history is in Prometheus (7 days).
+- The Pushgateway keeps only the last pushed value per job, in memory (no persistence): after a restart of its pod the CI row in Grafana is empty until the next CI run pushes again. Earlier values stay in Prometheus (7 days, while the Prometheus pod runs).
 
 **Sustainability**
 
