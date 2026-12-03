@@ -118,6 +118,7 @@ def build_orchestrator(settings: Settings) -> Orchestrator:
 
 
 PUSH_JOB = "report-worker"  # job label in Prometheus (the scrape job uses honor_labels)
+COMMENT_FALLBACK_KINDS = ("large_to_small", "no_model", "invalid_answer", "price_filter")
 PUSHED_METRICS = (ENERGY_WH, CO2_GRAMS, CO2_PER_RUN, REPORT_FAILURES, COMMENT_FALLBACKS)
 
 
@@ -125,6 +126,14 @@ def push_metrics(settings: Settings, push=push_to_gateway) -> bool:
     """Push the report counters of this run to the Pushgateway; False if there is none or it fails."""
     if not settings.pushgateway_url:
         return False
+    # Every run is a new process. A series that only appears when a report was made would
+    # start at its first value, and increase() would miss that value. So every run pushes
+    # every series (0 or this run's value), and Prometheus sees a normal counter with resets.
+    for tier in ModelTier:
+        for metric in (ENERGY_WH, CO2_GRAMS, CO2_PER_RUN):
+            metric.labels("report", tier.value)
+    for kind in COMMENT_FALLBACK_KINDS:
+        COMMENT_FALLBACKS.labels(kind)
     registry = CollectorRegistry()
     for metric in PUSHED_METRICS:
         registry.register(metric)

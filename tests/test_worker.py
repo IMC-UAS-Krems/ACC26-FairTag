@@ -186,6 +186,16 @@ def test_push_metrics_pushes_the_report_counters_as_job_report_worker():
     assert {"fairtag_energy_wh", "fairtag_co2_grams", "fairtag_report_failures"} <= names
 
 
+def test_push_metrics_pushes_every_report_series_even_without_reports():
+    calls = []
+    settings = Settings(pushgateway_url="http://pushgateway:9091")
+    worker.push_metrics(settings, push=lambda url, **k: calls.append(k["registry"]))
+    samples = {(s.name, tuple(sorted(s.labels.items()))) for m in calls[0].collect() for s in m.samples}
+    for tier in ("small", "large"):
+        assert ("fairtag_co2_grams_total", (("kind", "report"), ("tier", tier))) in samples
+    assert ("fairtag_report_comment_fallbacks_total", (("kind", "price_filter"),)) in samples
+
+
 def test_a_failed_push_only_logs_a_warning(caplog):
     def refuse(*args, **kwargs):
         raise OSError("connection refused")
