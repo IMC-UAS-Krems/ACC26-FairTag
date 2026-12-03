@@ -1215,7 +1215,7 @@
     },
     {
       "type": "row",
-      "title": "CI pipeline footprint (CodeCarbon, measured, ADR-019)",
+      "title": "CI pipeline footprint (CodeCarbon, measured)",
       "collapsed": false,
       "gridPos": {
         "h": 1,
