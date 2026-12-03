@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (owner: Lucía)
 - **Date:** 30.11.2026
-- **Implementation (30.11.2026):** Done in `services/api/src/fairtag/api.py` (`caller_brand`, `parse_api_keys`) with tests in `tests/test_api.py`; keys in the `fairtag-secrets` Secret (`secrets.apiKeys` in the Helm chart). In review (`feat/api`).
+- **Implementation (30.11.2026):** Done in `services/api/src/fairtag/api.py` (`caller_brand`, `parse_api_keys`) with tests in `tests/test_api.py`; keys in the `fairtag-secrets` Secret (`secrets.apiKeys` in the Helm chart), merged in #16.
 
 ## Context
 

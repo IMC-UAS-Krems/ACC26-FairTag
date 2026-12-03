@@ -5,8 +5,6 @@ ACC1ILV AI Architecture and Cloud Computing, WS 2026/27
 **Team:** Irena Shaleva, Jessica Iozo, Lucía Belén Obregón
 **Repository:** https://github.com/IMC-UAS-Krems/ACC26-FairTag
 
-> First version = Checkpoint 1 submission (31 Oct 2026), unchanged. All later changes are tracked through commits.
-
 ---
 
 ## Introduction

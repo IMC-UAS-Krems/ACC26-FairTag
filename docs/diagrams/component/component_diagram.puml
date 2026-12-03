@@ -2,6 +2,7 @@
 title FairTag – Component diagram (static view)
 
 skinparam componentStyle uml2
+left to right direction
 skinparam shadowing false
 skinparam packageStyle rectangle
 skinparam nodesep 50
@@ -23,6 +24,7 @@ package "Audit subsystem" {
   component "FairTag API" as API
   component "Main Orchestrator" as ORCH
   component "Report Worker" as WORKER
+  component "Catalogue Ingestion" as INGEST
   component "Matching Agent" as MATCH
   component "Score Calculator" as SCORE
   component "Material Weights" as WEIGHTS
@@ -43,10 +45,12 @@ package "Language models" {
 package "Observability" {
   component "Prometheus" as PROM
   component "Grafana" as GRAF
+  component "Pushgateway" as PUSH
 }
 
 component "Electricity Maps API" as CIS <<external>>
 component "Kubernetes Control Plane" as K8S <<external>>
+component "CI Pipeline" as CI <<external>>
 
 ' ---------------------------------------------------------------- interfaces
 interface "AuditService" as I_AUDIT
@@ -66,6 +70,7 @@ interface "CarbonSignal" as I_SIGNAL
 interface "ClusterControl" as I_K8S
 interface "Metrics" as I_METRICS
 interface "MetricsQuery" as I_QUERY
+interface "MetricsPush" as I_PUSH
 
 ' ---------------------------------------------------------------- provided (lollipop)
 API - I_AUDIT
@@ -87,9 +92,13 @@ PROM - I_QUERY
 API - I_METRICS
 CC - I_METRICS
 SCALER - I_METRICS
+PUSH - I_METRICS
+PUSH - I_PUSH
 
 ' ---------------------------------------------------------------- required (socket)
 FE --( I_AUDIT
+FE --( I_POLICY
+INGEST --( I_CAT
 API --( I_ORCH
 WORKER --( I_QUEUE
 WORKER --( I_POLICY
@@ -102,6 +111,9 @@ ORCH --( I_RGEN
 SCORE --( I_WEIGHTS
 MATCH --( I_INF_L
 MATCH --( I_INF_S
+RGEN --( I_INF_L
+RGEN --( I_INF_S
+CI --( I_PUSH
 CC --( I_SIGNAL
 CC --( I_SCALE
 SCALER --( I_K8S
@@ -118,6 +130,17 @@ end note
 note bottom of CC
   Parts: Signal Provider, Policy Engine,
   Zone Selector (see carbon_controller_component).
+end note
+
+note bottom of RGEN
+  Writes one short comment per chart with the
+  same model tier as the matching (ADR-021);
+  no model answers -> fixed fallback text.
+end note
+
+note bottom of INGEST
+  Loads a brand's catalogue (its own format,
+  format.yaml) into the database (F1, ADR-023).
 end note
 
 note bottom of SCALER

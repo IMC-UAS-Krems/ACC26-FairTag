@@ -5,17 +5,20 @@
 # Firing alerts are visible in Prometheus (http://<minikube ip>:30900/alerts)
 # and in the Grafana "FairTag - System health" dashboard (ALERTS metric).
 #
-# Metrics marked (*) must be emitted by the API (interface to agree in the team):
+# Metrics marked (*) are set on every scrape of the API's /metrics
+# (fairtag.reports.update_queue_metrics, from the report queue in the database):
 #   fairtag_pending_reports                     gauge: number of PENDING full reports
 #   fairtag_oldest_pending_report_age_seconds   gauge: age of the oldest PENDING report
 groups:
   - name: fairtag-slo
     rules:
-      # SLO S2/S3: API answers fast enough. p95 over all non-probe requests.
+      # SLO S2: saved audits and reports come back fast. p95 over the read routes only:
+      # POST /audits runs the LLM matching (minutes, SLO S3 < 2 min) and would make
+      # this alert fire whenever an audit runs. S3 is on the dashboard (S3 panel).
       - alert: HighApiLatency
         expr: |
           histogram_quantile(0.95,
-            sum by (le) (rate(fairtag_http_request_duration_seconds_bucket{path!="/health"}[5m]))
+            sum by (le) (rate(fairtag_http_request_duration_seconds_bucket{method="GET",path!="/health"}[5m]))
           ) > 2
         for: 5m
         labels:

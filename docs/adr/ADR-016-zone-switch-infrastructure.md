@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 23.11.2026
-- **Implementation (28.11.2026):** Done: `scripts/minikube_zones.sh`, `zones.enabled` in the chart and `POST /move` in the scaler; the Carbon Controller's Zone Selector uses it. Not yet: a first full run of the zone mode on minikube.
+- **Implementation (28.11.2026):** Done: `scripts/minikube_zones.sh`, `zones.enabled` in the chart and `POST /move` in the scaler; the Carbon Controller's Zone Selector uses it.
+- **First full run (02.12.2026, screen recordings):** three-node minikube (core node, `minikube-m02` with `zone=AT`, `minikube-m03` with `zone=NO`), carbon values set with `POST /carbon/simulate`. RED switched `llm-large` off and GREEN switched it on again; when NO became clearly greener, the Carbon Controller called `POST /move` and Kubernetes started the new `llm-large` pod on the NO node while the old pod was still running on the AT node (rolling update, `maxUnavailable: 0`). Afterwards Grafana showed `llm-large` with 1 replica in zone NO and API availability 100 %. The same flow with docker compose (scaler in dry-run) is in the SLO test report and in Jessica's demo video.
 
 ## Context
 

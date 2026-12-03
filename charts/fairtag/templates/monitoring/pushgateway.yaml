@@ -1,0 +1,58 @@
+{{- if .Values.monitoring.enabled }}
+{{- $g := .Values.monitoring.pushgateway }}
+# Pushgateway (ADR-013, ADR-019): batch jobs end before Prometheus can scrape
+# them, so they push their last values here. Used by CI for the CodeCarbon
+# footprint of each test run (scripts/push_emissions.py). Prometheus scrapes it
+# in its own job with honor_labels, so the pushed job label is kept.
+# Only inside the cluster (ClusterIP); CI reaches it through kubectl proxy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pushgateway
+  labels:
+    app: pushgateway
+    {{- include "fairtag.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pushgateway
+  template:
+    metadata:
+      labels:
+        app: pushgateway
+    spec:
+      automountServiceAccountToken: false
+      {{- include "fairtag.podDefaults" . | nindent 6 }}
+      containers:
+        - name: pushgateway
+          image: {{ $g.image }}
+          ports:
+            - containerPort: 9091
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9091
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: 9091
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml $g.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pushgateway
+  labels:
+    {{- include "fairtag.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: pushgateway
+  ports:
+    - port: 9091
+      targetPort: 9091
+{{- end }}

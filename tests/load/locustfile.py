@@ -78,7 +78,7 @@ class Reader(FairTagUser):
     def read(self, name: str, path: str) -> None:
         mine = [audit_id for key, audit_id in AUDIT_IDS if key == self.key]
         if not mine:
-            return  # wait for an Auditor: on AMBER/RED every POST reruns the matching, so readers never start audits
+            return  # wait until an Auditor has created an audit: readers only read, they never start the matching
         # name groups all ids into one row of the statistics
         with self.client.get(
             path.format(random.choice(mine)), headers={"X-API-Key": self.key}, name=name, catch_response=True

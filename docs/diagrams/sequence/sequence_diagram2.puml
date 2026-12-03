@@ -7,17 +7,19 @@ participant "Report Worker\n(CronJob, every 5 min)" as Worker
 participant "Carbon Controller" as Carbon
 participant "Main Orchestrator" as Main
 participant "Report Generator" as ReportGen
-database "Audit Data Store\n(PostgreSQL)" as Store
+participant "LLM\n(large on GREEN, else small)" as LLM
+database "FairTag DB\n(PostgreSQL)" as Store
 
-Worker -> Carbon : CarbonPolicy: carbon level?
-Carbon --> Worker : level (GREEN / AMBER / RED)
-Worker -> Worker : GREEN: queue allowed, tier large\nAMBER / RED: queue waits, tier small
+Worker -> Carbon : GET /carbon/status
+Carbon --> Worker : level (GREEN / AMBER / RED) + intensity
 note right of Carbon
   Controller unreachable:
   treated as AMBER (fail-open).
 end note
+Worker -> Worker : GREEN: queue allowed, tier large\nAMBER / RED: queue waits, tier small
 
-Worker -> Main : process_pending_reports(queue_allowed, tier)
+Worker -> Main : process_pending_reports(queue_allowed, tier, intensity)
+activate Main
 Main -> Store : list_pending()
 Store --> Main : pending reports, oldest first
 
@@ -29,20 +31,36 @@ loop for each report, until the 20 min time budget is used
     Main -> Store : get(audit_id)
     Store --> Main : saved audit (score, pairs, statistics)
     Main -> ReportGen : generate(result, tier)
-    ReportGen --> Main : full report
-    Main -> Store : save_report(audit_id, report)
-    Store --> Main : status complete
+    activate ReportGen
+    ReportGen -> ReportGen : charts (score per type,\nbiggest gaps, gap causes)
+    loop for each chart
+        ReportGen -> LLM : explain the chart (no prices)
+        LLM --> ReportGen : short comment
+    end
+    note right of ReportGen
+      large model not ready -> small model;
+      no model, or a comment names a price
+      -> fixed fallback text (ADR-021)
+    end note
+    alt report generated
+        ReportGen --> Main : full report
+        Main -> Main : add estimated energy and CO2\n(power x time x intensity, ADR-019)
+        Main -> Store : save_report(audit_id, report)
+        Store --> Main : status complete
+    else generation or saving fails
+        ReportGen --> Main : error
+        Main -> Store : record_failure(audit_id, error)
+        Store --> Main : still report_pending,\nor failed after 3 attempts (leaves the queue)
+    end
+    deactivate ReportGen
 end
 
 Main --> Worker : number of completed reports
+deactivate Main
 
 note over Main, Store
   Matching and scoring are not repeated:
-  the saved results are reused.
-  A failing report is counted and recorded
-  (record_failure): it stays pending and is tried
-  again in the next run; after 3 failed runs it
-  becomes failed and leaves the queue (#21).
-  The rest of the queue waits for the next run.
+  the saved results are reused. Reports left
+  over wait for the next run (every 5 min).
 end note
 @enduml

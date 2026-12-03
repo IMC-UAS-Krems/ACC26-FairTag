@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 23.11.2026
-- **Implementation (28.11.2026):** Done. Carbon gate in `cd.yaml` and `scripts/carbon_gate.py`, tests in `tests/test_pipeline_scripts.py`. Not yet run end-to-end against the real Carbon Controller (merged 26.11.2026).
+- **Implementation (28.11.2026):** Done. Carbon gate in `cd.yaml` and `scripts/carbon_gate.py`, tests in `tests/test_pipeline_scripts.py`. It reads the level from the running Carbon Controller (`GET /carbon/status`).
 
 ## Context
 
@@ -47,5 +47,5 @@ Rebuilding images, restarting pods and reloading models are moved out of high-ca
 
 ## Consequences
 
-- The gate uses the Carbon Controller's public port (`30081`) on the minikube IP.
+- The gate reaches the Carbon Controller through `kubectl proxy` (`scripts/with_proxy.sh`), not through its NodePort: on macOS the minikube IP is not reachable from the host, and the proxy needs no open port.
 - The thresholds are not repeated in the pipeline; the gate only reads the level the controller decided.

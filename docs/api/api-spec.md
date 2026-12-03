@@ -1,11 +1,11 @@
-# FairTag API – draft spec
+# FairTag API – spec
 
 Status: **implemented** (01.12.2026) · owner: Lucía
 
 The routes the frontend (Jessica) and the demo use. Each route calls one
 method of the orchestrator (`services/api/src/fairtag/orchestrator.py`).
 FastAPI generates the full OpenAPI spec from the routes at `/docs`; this page
-is the short version to agree on first.
+is the short version.
 
 ## Conventions
 
@@ -97,11 +97,6 @@ used), without the full report.
   `{"detail": "…"}`. The score stays valid; the next catalogue import (new
   version) gets a new audit and a new report. `POST /audits` returns the
   failed audit from the cache with `200` until then.
-
-## Open questions
-
-1. **Jessica:** is the format inside `report` fixed yet (ADR-021)? And does
-   the frontend need anything that is not in this list?
 
 ## Metrics
 

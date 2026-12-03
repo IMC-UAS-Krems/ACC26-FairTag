@@ -63,6 +63,7 @@ The LLM **never calculates a number**: it finds the women's/men's pairs and, in 
                               └────────────────────┘
         Electricity Maps API / simulator ──► Carbon Controller
         Prometheus (scrapes /metrics) ──► Grafana (dashboards, alerts)
+        CI (CodeCarbon) ──► Pushgateway ──► Prometheus
 ```
 
 UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs: [Architecture](architecture.md). Every requirement and SLO traced to its ADR, code and test: [Traceability](traceability.md).
@@ -81,7 +82,7 @@ UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs:
 | **Report CronJob** | Picks up PENDING reports and processes them when the Carbon Controller allows it | Jessica (script), Lucía (manifest) |
 | **PostgreSQL** | Catalogues, audit results, report queue; persistent volume, so no data is lost on restart (N4) | Irena (schema), Lucía (deployment) |
 | **Ollama** `llm-small` / `llm-large` | `qwen2.5:0.5b` / `llama3.2:3b` (configurable); models cached on a volume | Lucía (deployment) |
-| **Prometheus / Grafana** | System, AI and carbon metrics, alert rules, dashboards provisioned from JSON | Lucía (+ panels from everyone) |
+| **Prometheus / Grafana** | System, AI and carbon metrics, alert rules, dashboards provisioned from JSON; a Pushgateway receives the CodeCarbon footprint of every CI run | Lucía (+ panels from everyone) |
 
 ### Carbon-aware policy
 
@@ -137,19 +138,30 @@ The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR
   - **PR title** ([`pr-title.yaml`](../.github/workflows/pr-title.yaml)) checks that the pull request title follows Conventional Commits, and re-runs when the title is edited. Commits inside a PR can have any name. Branch protection on `main` requires 1 approval from a teammate and both checks, "CI passed" and "PR title".
   - **Release** ([`release.yaml`](../.github/workflows/release.yaml)) runs on merge to `main` (squash merge only). The version comes from the PR title that became the commit on `main` (`fix` → patch, `feat` → minor, breaking → major), and the workflow creates a tag and a GitHub Release.
   - **CD** ([`cd.yaml`](../.github/workflows/cd.yaml)) runs on the self-hosted runner on the minikube laptop. It builds the images with the version tag, runs `helm upgrade --atomic`, then a smoke test with automatic rollback. It reaches the services through `kubectl proxy` ([`scripts/with_proxy.sh`](../scripts/with_proxy.sh)), so it works on macOS too.
-  - **Carbon-aware CD:** on a RED grid the deploy is deferred and retried hourly. Heavy jobs (AI evaluation) only run on GREEN. CodeCarbon measures the CO₂ of every CI test run.
+  - **Carbon-aware CD:** on a RED grid the deploy is deferred and retried hourly. Heavy jobs (AI evaluation) only run on GREEN. A deploy only changes the version: `--reset-then-reuse-values` keeps the values the cluster was installed with (zone mode, check interval).
+  - **CodeCarbon in CI:** every CI test run is measured with CodeCarbon and pushed to Grafana (system-health dashboard, row "CI pipeline footprint"). All 641 tests on the demo laptop: about 27 s, 0.22 Wh, **0.024 g CO₂e** (03.12.2026, CodeCarbon's estimate from the CPU's TDP, Austrian grid). These are measured values; the per-audit values below are our own estimate (ADR-019).
 - **Dynamic behaviour:** when the level turns RED, the Carbon Controller calls the scaler, which scales `llm-large` to 0 replicas; requests use `llm-small`. The model stays cached on its volume, so switching back on does not re-download it. The DB stays on a persistent volume and does **not** move.
 - **Zone switch** (multi-node minikube, `zones.enabled=true`, ADR-016): every extra node stands for one country (`zone=AT`, `zone=NO`, ...). When another zone is clearly greener, the Carbon Controller calls `POST /move` and the scaler sets `llm-large`'s nodeSelector to that zone. With a rolling update, the old pod keeps serving until the new one is Ready. Each zone node keeps its own model cache, so moving back to a zone doesn't download the model again. Everything else stays on the core node.
-- **Availability during switches:** rolling updates with readiness probes and `maxUnavailable: 0` keep the API up during redeployments, and `llm-small` keeps serving while `llm-large` is off. First manual run (23.11.2026, single node, MacBook Intel): after RED the API kept answering; after GREEN `llm-large` was Ready again in about 10 s (model from the cache). SLO run 02.12.2026 (docker compose, scaler dry-run): 100 % of 111 requests succeeded during the level and zone switches (T6b), 100 % of 266 over the whole run (T4), see the [SLO test report](carbon/slo-test-report.md).
+- **Availability during switches:** rolling updates with readiness probes and `maxUnavailable: 0` keep the API up during redeployments, and `llm-small` keeps serving while `llm-large` is off. First manual run (23.11.2026, single node, MacBook Intel): after RED the API kept answering; after GREEN `llm-large` was Ready again in about 10 s (model from the cache). Zone mode on Kubernetes (02.12.2026, three-node minikube, recorded): RED switched `llm-large` off, GREEN on again, then it moved from the AT node to the NO node with the old pod still running until the new one was ready; API availability 100 % (ADR-016). SLO run 02.12.2026 (docker compose, scaler dry-run): 100 % of 111 requests succeeded during the level and zone switches (T6b), 100 % of 266 over the whole run (T4), see the [SLO test report](carbon/slo-test-report.md).
 - **Security:** no secrets in the repo (passwords and tokens are Kubernetes Secrets), non-root containers, and only the scaler gets Kubernetes API rights, limited to `llm-large` (N3).
 
 ### Observability
 Prometheus scrapes every pod annotated with `prometheus.io/scrape`. Grafana loads all dashboards from [`charts/fairtag/dashboards/`](../charts/fairtag/dashboards).
-- **System** (`system-health.json`): services up/down, firing alerts, request rate, latency p50/p95, 5xx ratio, `llm-large` replicas vs. carbon level, scale requests, report queue
+- **System** (`system-health.json`): services up/down, firing alerts, request rate, latency p50/p95, 5xx ratio, `llm-large` replicas vs. carbon level, scale requests, report queue, **CO₂ of every CI run (CodeCarbon, measured)**
 - **AI** (`ai.json`): matching duration p95 per model tier, pairs found, match confidence, fallbacks, cache-hit ratio, score distribution
 - **Carbon** (`carbon.json`): carbon level and intensity per zone, `llm-large` zone and replicas, zone switches, report queue, **estimated gCO₂e per audit and report** (power × time × intensity, ADR-019)
 
-**Alert rules** ([`alert-rules.yml`](../charts/fairtag/files/prometheus/alert-rules.yml)): HighApiLatency (p95 > 2 s for 5 min), HighApiErrorRate (> 5 % 5xx), ReportQueueGrowing, PendingReportTooOld (> 24 h), ServiceDown, ScalerErrors.
+### Reliability tests (N2, N4, N8)
+- **N8, availability during a switch:** 100 % of 111 requests during the level and zone switches and 100 % of 266 over the whole SLO run (02.12.2026, [SLO test report](carbon/slo-test-report.md), T4/T6b); zone move on the three-node minikube with availability 100 % (above).
+- **N2, catalogue size:** `python -m fairtag.synthetic /tmp/load --pairs 4651` writes 10,000 products in under a second. Reading them, the matching steps without the LLM and the scoring take about 32 s on a laptop CPU; the matching needs 296 LLM calls, about 50 min with `llm-small` on a laptop CPU (about 10 s per call). So 10,000 products work, but not within S3 on a laptop: the LLM pods, not the 1–3 API replicas, are the limit (ADR-007). Load test for the read routes: [`tests/load/locustfile.py`](../tests/load/locustfile.py).
+- **N4, no data lost on restart:** count the rows, restart the database, count again:
+  ```bash
+  q() { kubectl exec -n fairtag postgres-0 -- psql -U fairtag -d fairtag -tAc "SELECT (SELECT count(*) FROM products), (SELECT count(*) FROM audits)"; }
+  q; kubectl delete pod -n fairtag postgres-0; kubectl wait -n fairtag --for=condition=Ready pod/postgres-0 --timeout=120s; q
+  ```
+  The database is a StatefulSet with a persistent volume (ADR-007); while `postgres-0` restarts the API answers `503`, not `500`. Result on the demo cluster (03.12.2026): 211 products and 0 audits before and after deleting `postgres-0`, so nothing was lost.
+
+**Alert rules** ([`alert-rules.yml`](../charts/fairtag/files/prometheus/alert-rules.yml)): HighApiLatency (p95 of the read routes > 2 s for 5 min, S2), HighApiErrorRate (> 5 % 5xx), ReportQueueGrowing, PendingReportTooOld (> 24 h), ServiceDown, ScalerErrors.
 
 ---
 
@@ -253,7 +265,7 @@ Or just the Python part: `pip install --only-binary=cryptography -r requirements
 ---
 
 ## Architecture decisions
-One file per decision in [`adr/`](adr/), all in the same format: context, options, decision, trade-offs (including sustainability) and consequences. ADR-003, ADR-004, ADR-007 to ADR-009, ADR-012, ADR-013, ADR-015 and ADR-016 also have an **Implementation** line saying what is built and what is still missing.
+One file per decision in [`adr/`](adr/), all in the same format: context, options, decision, trade-offs (including sustainability) and consequences. Most ADRs also have an **Implementation** line saying where the decision is built and when it was last checked against the code.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -313,7 +325,7 @@ docs/                 documentation
 └── diagrams/         UML diagrams (PlantUML + PNG)
 services/             one folder per service (api, carbon, scaler, frontend), each with its own Dockerfile
 tests/                tests (run by CI, ≥ 90 % coverage)
-scripts/              helper scripts (local CI, minikube zones, port forwarding, carbon gate, carbon demo, SLO test, CO₂ estimate)
+scripts/              helper scripts (local CI, minikube zones, port forwarding, carbon gate, CI CO₂ measurement and push, carbon demo, SLO test, CO₂ estimate)
 data/                 raw catalogues collected by hand (Bershka, Uniqlo) and synthetic ones, each with a format.yaml and a ground truth
 charts/fairtag/       Helm chart (Kubernetes manifests, Grafana dashboards, alert rules)
 .github/workflows/    CI/CD pipelines (ci, pr-title, release, cd)

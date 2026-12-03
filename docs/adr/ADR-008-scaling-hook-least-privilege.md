@@ -33,7 +33,7 @@ We use option 3.
 
 **Disadvantages**
 - One more service and one more network call.
-- If the scaler is down, the model is not switched; the Carbon Controller logs it and retries on the next level change.
+- If the scaler is down, the model is not switched at once; the Carbon Controller logs it and asks again at every check (every 5 minutes) until the scaler has accepted the replicas for the current level (ADR-002). `/scale` is idempotent, so a repeated call is cheap.
 
 **Sustainability**
 

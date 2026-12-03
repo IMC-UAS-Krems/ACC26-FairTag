@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 23.11.2026
-- **Implementation (01.12.2026):** Done: Prometheus and Grafana in the chart, the system-health dashboard, 6 alert rules, the report-queue metrics (#7, exposed by the API's `/metrics`), the carbon dashboard (`carbon.json`, #19) and the AI dashboard (`ai.json`, #12). Not yet: `fairtag_failed_reports`.
+- **Implementation (01.12.2026):** Done: Prometheus and Grafana in the chart, the system-health dashboard, 6 alert rules, the report-queue metrics (#7, exposed by the API's `/metrics`), the carbon dashboard (`carbon.json`, #19), the AI dashboard (`ai.json`, #12) and a Pushgateway for the CodeCarbon footprint of every CI run (03.12.2026).
 
 ## Context
 
@@ -20,7 +20,7 @@ We use option 3.
 
 - **Scraping:** Prometheus (v2.45.0, as in the course) scrapes every pod with the annotation `prometheus.io/scrape: "true"`. A new service only needs the annotation and a `/metrics` endpoint.
 - **Least privilege:** Prometheus may only list pods in the `fairtag` namespace (Role instead of the example's ClusterRole).
-- **Alert rules** in `charts/fairtag/files/prometheus/alert-rules.yml`: HighApiLatency (p95 > 2 s for 5 min, S2), HighApiErrorRate (> 5 % 5xx), ReportQueueGrowing, PendingReportTooOld (> 24 h), ServiceDown, ScalerErrors.
+- **Alert rules** in `charts/fairtag/files/prometheus/alert-rules.yml`: HighApiLatency (p95 of the read routes > 2 s for 5 min, S2; `POST /audits` runs the matching and has its own target, S3), HighApiErrorRate (> 5 % 5xx), ReportQueueGrowing, PendingReportTooOld (> 24 h), ServiceDown, ScalerErrors.
 - **Grafana** (10.4.2) gets the Prometheus data source and all `charts/fairtag/dashboards/*.json` at startup. Each person exports their dashboard as JSON into that folder (system health: Lucía, carbon: Jessica, AI: Irena).
 - The Grafana admin password is generated on install and stored in a Secret (the example used `admin`).
 - CI checks the alert rules with `promtool` and the dashboard files for valid JSON.
@@ -37,6 +37,7 @@ We use option 3.
 - Prometheus stores data in an `emptyDir`, so metrics are lost if its pod restarts (retention 7 days otherwise).
 - Changes made in the Grafana UI are lost unless they are exported to the repository.
 - No node/container CPU metrics (would need kube-state-metrics or cAdvisor scraping).
+- The Pushgateway keeps only the last pushed value per job, in memory (no persistence): after a restart of its pod the CI row in Grafana is empty until the next CI run pushes again. Earlier values stay in Prometheus (7 days, while the Prometheus pod runs).
 
 **Sustainability**
 
@@ -46,5 +47,6 @@ One scrape every 5 s for a few targets is a very small load. The dashboards make
 
 - Metric names are a team interface: `fairtag_http_requests_total`, `fairtag_http_request_duration_seconds`, `carbon_intensity_gco2_per_kwh`, `carbon_level`, `carbon_zone_switches_total`, `fairtag_scaler_desired_replicas`, `fairtag_scale_requests_total`, `fairtag_scaler_zone`. `fairtag_pending_reports` and `fairtag_oldest_pending_report_age_seconds` (needed by two alerts) are set by `reports.update_queue_metrics` (#7), which the API's `/metrics` calls on every scrape (the report CronJob pod lives too short to be scraped). If the database does not answer, the scrape still succeeds and the two gauges keep their last value.
 - The `path` label of the HTTP metrics is the route template (`/audits/{audit_id}`), or `unmatched` for unknown URLs, so audit ids and scanners cannot create one time series per URL.
-- Planned: `fairtag_failed_reports`, a gauge with the number of reports that failed N times, computed from the attempts stored in the ReportStore and exposed by the API's `/metrics`. The report CronJob pod is short-lived and never scraped, so its own counters would be lost.
+- Failed reports: a report that failed 3 times gets the status `failed` in the database (ADR-024), so it is visible in `GET /audits` and in the frontend, and its attempts and last error are stored with the audit. It also leaves the queue, so `PendingReportTooOld` does not fire because of it. We decided against an extra `fairtag_failed_reports` gauge for now.
+- **Batch jobs and the Pushgateway.** A CI run ends before Prometheus can scrape it. CI therefore pushes its CodeCarbon result (`scripts/push_emissions.py`: `fairtag_ci_co2_grams`, `fairtag_ci_energy_wh`, `fairtag_ci_duration_seconds`, job `ci-tests`) to a Pushgateway in the cluster, through `kubectl proxy`. Prometheus scrapes the Pushgateway with `honor_labels`, and the system-health dashboard has a row "CI pipeline footprint (CodeCarbon, measured)". A push that fails (e.g. CI on GitHub's machines, no cluster) only gives a warning.
 - The "Monitoring alert" sequence diagram shows the flow from scrape to alert to resolution.
