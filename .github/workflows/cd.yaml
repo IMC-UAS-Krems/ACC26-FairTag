@@ -98,21 +98,27 @@ jobs:
         with:
           ref: v${{ needs.carbon-gate.outputs.version }} # exactly the released code
 
-      # Each step is a new shell, so minikube's docker-env must be set in the same step.
+      # Built directly in the Docker of the core node "minikube", where our pods run
+      # (imagePullPolicy: Never). Not `minikube docker-env`: minikube refuses it on a
+      # multi-node cluster (zone mode, ADR-016). Works the same on a single node.
       - name: Build images inside minikube (tag = version)
         run: |
-          eval $(minikube docker-env)
           for s in api carbon scaler frontend; do
-            docker build -t "fairtag-$s:$VERSION" --build-arg APP_VERSION="$VERSION" "services/$s"
+            minikube image build -n minikube -t "fairtag-$s:$VERSION" \
+              --build-opt=build-arg=APP_VERSION="$VERSION" "$PWD/services/$s"
           done
 
       # --atomic: waits until everything is Ready and automatically rolls back if not.
+      # --reset-then-reuse-values (Helm >= 3.14): new chart defaults, but the values the
+      # cluster was installed with stay (zones.enabled, carbon.pollIntervalS, values.local.yaml).
+      # Without it, a deploy would silently switch a zone setup back to single-node defaults.
       - name: Helm upgrade
         env:
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
         run: |
           helm upgrade --install fairtag charts/fairtag \
             --namespace fairtag --create-namespace \
+            --reset-then-reuse-values \
             --set image.tag="$VERSION" \
             --set secrets.postgresPassword="$POSTGRES_PASSWORD" \
             --atomic --timeout 20m
@@ -150,9 +156,7 @@ jobs:
 
       - name: Cleanup old images in minikube
         if: always()
-        run: |
-          eval $(minikube docker-env)
-          docker image prune -f
+        run: minikube ssh -n minikube -- docker image prune -f
 
   deferred:
     name: Deploy deferred (high-carbon grid)
@@ -165,7 +169,7 @@ jobs:
           echo "Grid level is **${{ needs.carbon-gate.outputs.level }}**. The hourly scheduled run retries; use 'Run workflow' with force for urgent fixes." >> "$GITHUB_STEP_SUMMARY"
 
   # Heavy job: only on a GREEN grid (or forced). Runs the AI evaluation suite
-  # against the deployed models once it exists (tests/ai_eval, Irena).
+  # (tests/ai_eval, Irena) against the deployed models: F1 per model tier, SLO S5.
   ai-eval:
     name: AI evaluation (GREEN only)
     needs: [carbon-gate, deploy]
@@ -177,9 +181,6 @@ jobs:
           ref: v${{ needs.carbon-gate.outputs.version }}
       - name: Run AI evaluation
         run: |
-          if [ ! -d tests/ai_eval ]; then
-            echo "No AI evaluation suite yet (tests/ai_eval)."; exit 0
-          fi
           python3 -m venv .venv
           .venv/bin/pip install -q --only-binary=cryptography -r requirements-dev.txt
           # -o addopts= : clear the default "--ignore=tests/ai_eval" from pyproject.toml

@@ -65,6 +65,9 @@ node "Demo laptop" as Laptop <<device>> {
       node "grafana pod" as GrafPod <<pod>> {
         artifact "Grafana + dashboards" as GrafImg
       }
+      node "pushgateway pod" as PushPod <<pod>> {
+        artifact "Pushgateway\n(CI footprint, CodeCarbon)" as PushImg
+      }
       node "frontend pod" as FrontPod <<pod>> {
         artifact "Streamlit app" as FrontImg
       }
@@ -85,6 +88,7 @@ node "Demo laptop" as Laptop <<device>> {
 DevPC -- Repo : HTTPS\n(git push, pull request)
 Repo -- Runner : HTTPS (workflow jobs)
 Chart ..> Cluster : <<deploy>>
+Runner -- K8sApi : HTTPS (helm, kubectl proxy:\ncarbon gate, smoke test, CI footprint)
 
 ' ---------------------------------------------------------------- communication paths
 Browser -- FrontPod : HTTP
@@ -94,14 +98,19 @@ ApiPod -- PgPod : SQL
 WorkerPod -- PgPod : SQL
 ApiPod -- CarbonPod : HTTP
 WorkerPod -- CarbonPod : HTTP
+FrontPod -- CarbonPod : HTTP (carbon banner)
 ApiPod -- SmallPod : HTTP
 ApiPod -- LargePod : HTTP
+WorkerPod -- SmallPod : HTTP (report comments)
+WorkerPod -- LargePod : HTTP (report comments)
 CarbonPod -- EM : HTTPS
 CarbonPod -- ScalerPod : HTTP + token
 ScalerPod -- K8sApi : HTTPS
 PromPod -- ApiPod : HTTP (scrape)
 PromPod -- CarbonPod : HTTP (scrape)
 PromPod -- ScalerPod : HTTP (scrape)
+PromPod -- PushPod : HTTP (scrape)
+K8sApi -- PushPod : HTTP (service proxy)
 GrafPod -- PromPod : HTTP
 DevPC -- GrafPod : HTTP (dashboards, alerts)
 

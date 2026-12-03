@@ -57,6 +57,13 @@ data:
         static_configs:
           - targets: ["localhost:9090"]
 
+      # Values pushed by batch jobs (CI's CodeCarbon footprint, pushgateway.yaml).
+      # honor_labels keeps the job label the pusher set (job="ci-tests").
+      - job_name: pushgateway
+        honor_labels: true
+        static_configs:
+          - targets: ["pushgateway:9091"]
+
       # Every pod with the annotation prometheus.io/scrape: "true" (api,
       # carbon-controller, scaler, ...) is scraped automatically.
       - job_name: kubernetes-pods

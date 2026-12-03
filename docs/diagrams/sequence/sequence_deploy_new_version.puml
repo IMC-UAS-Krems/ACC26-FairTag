@@ -15,6 +15,7 @@ participant "Docker\n(minikube daemon)" as Docker
 participant "Helm" as Helm
 participant "Kubernetes" as K8s
 participant "fairtag-api\n(new pods)" as NewPod
+participant "Pushgateway\n+ Prometheus" as Push
 
 Developer -> GitHub : open pull request\n(title: fix: / feat: / feat!: ...)
 par checks run in parallel
@@ -24,7 +25,8 @@ par checks run in parallel
 else
     GitHub -> CI : trigger on pull_request
     CI -> CI : ruff lint
-    CI -> CI : pytest (all services) + coverage
+    CI -> CI : pytest (all services) + coverage,\nmeasured with CodeCarbon
+    CI -> Push : CI footprint (g CO2e, Wh, s)\n(via kubectl proxy, never fails CI)
     CI -> CI : helm lint, alert-rule check,\ndocker build (no push)
     CI --> GitHub : status "CI passed"
 end
@@ -55,9 +57,9 @@ else approved by 1 teammate and all checks pass
         alt level RED and not forced
             CD --> GitHub : deploy deferred (hourly retry)
         else GREEN / AMBER, or forced
-            CD -> Docker : docker build fairtag-api / -carbon / -scaler :X.Y.Z
+            CD -> Docker : docker build fairtag-api / -carbon / -scaler / -frontend :X.Y.Z
             Docker --> CD : images available inside minikube
-            CD -> Helm : helm upgrade --install --atomic\n--set image.tag=X.Y.Z
+            CD -> Helm : helm upgrade --install --atomic\n--reset-then-reuse-values --set image.tag=X.Y.Z\n(installed setup, e.g. zone mode, is kept)
             Helm -> K8s : apply manifests (revision N+1)
             K8s -> NewPod : start pod with image X.Y.Z (maxSurge 1)
             loop until Ready
@@ -83,8 +85,8 @@ else approved by 1 teammate and all checks pass
             else smoke test OK
                 CD --> GitHub : deploy SUCCEEDED (vX.Y.Z running)
                 opt level GREEN or forced (heavy job)
-                    CD -> NewPod : AI evaluation tests (tests/ai_eval)\n(skipped until it exists)
-                    NewPod --> CD : results
+                    CD -> NewPod : AI evaluation (tests/ai_eval):\nF1 of the deployed models (SLO S5)
+                    NewPod --> CD : F1 per model tier
                 end
             end
         end
