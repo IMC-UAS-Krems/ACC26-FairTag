@@ -41,7 +41,7 @@ jobs:
           python -m venv .venv-ci
           .venv-ci/bin/pip install -q --only-binary=cryptography -r requirements-dev.txt
           python -m venv .venv-carbon
-          .venv-carbon/bin/pip install -q codecarbon==2.8.2
+          .venv-carbon/bin/pip install -q --only-binary=cryptography codecarbon==2.8.2
       - name: Lint
         run: |
           .venv-ci/bin/ruff check .
@@ -52,6 +52,15 @@ jobs:
         run: >
           .venv-carbon/bin/python scripts/measure_emissions.py --project ci-tests --output emissions --
           .venv-ci/bin/pytest --cov --cov-report=xml --cov-report=term
+      # The measured CI footprint goes to Grafana (system-health dashboard) through the
+      # Pushgateway in the cluster. Only the self-hosted runner can reach minikube;
+      # the script never fails CI (no cluster = a warning).
+      - name: CI footprint to Grafana (CodeCarbon)
+        if: always() && runner.environment == 'self-hosted'
+        continue-on-error: true
+        run: >
+          scripts/with_proxy.sh bash -c
+          '.venv-ci/bin/python scripts/push_emissions.py emissions/emissions.csv --url "$FAIRTAG_PUSHGATEWAY_URL"'
       - name: Coverage summary
         if: always()
         run: .venv-ci/bin/coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY" || true

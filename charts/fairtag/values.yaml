@@ -143,6 +143,11 @@ monitoring:
     resources:
       requests: { cpu: 100m, memory: 256Mi }
       limits: { cpu: 500m, memory: 512Mi }
+  pushgateway: # CI pushes its CodeCarbon footprint here (ADR-019); no NodePort
+    image: prom/pushgateway:v1.9.0
+    resources:
+      requests: { cpu: 20m, memory: 32Mi }
+      limits: { cpu: 100m, memory: 64Mi }
   grafana:
     image: grafana/grafana:10.4.2
     nodePort: 32000 # http://$(minikube ip):32000  user: admin

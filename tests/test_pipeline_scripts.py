@@ -11,6 +11,7 @@ import carbon_gate
 import check_commits
 import measure_emissions
 import next_version
+import push_emissions
 
 # --- next_version ---------------------------------------------------------------
 
@@ -257,3 +258,71 @@ def test_measure_emissions_stops_tracker_even_if_command_crashes(fake_codecarbon
 def test_measure_emissions_requires_command():
     with pytest.raises(SystemExit):
         measure_emissions.main(["--project", "x"])
+
+
+# --- push_emissions (CI footprint -> Pushgateway -> Grafana) ---------------------
+
+CSV_HEADER = "timestamp,project_name,duration,emissions,energy_consumed\n"
+
+
+def emissions_csv(tmp_path, *rows: str):
+    path = tmp_path / "emissions.csv"
+    path.write_text(CSV_HEADER + "".join(rows), encoding="utf-8")
+    return path
+
+
+def test_push_emissions_sends_the_last_run_in_grams_and_wh(tmp_path, capsys):
+    path = emissions_csv(tmp_path, "t1,ci,10,0.001,0.002\n", "t2,ci,62.5,0.0005,0.004\n")
+    sent = []
+    assert push_emissions.main([str(path), "--url", "http://pg/"], send=lambda *a: sent.append(a)) == 0
+    url, project, text = sent[0]
+    assert (url, project) == ("http://pg/", "ci-tests")
+    assert "fairtag_ci_co2_grams 0.5\n" in text
+    assert "fairtag_ci_energy_wh 4.0\n" in text
+    assert "fairtag_ci_duration_seconds 62.5\n" in text
+    assert "# TYPE fairtag_ci_co2_grams gauge" in text
+    assert "pushed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [(), ("t,ci,10,not-a-number,0.002\n",)],
+    ids=["no run", "bad value"],
+)
+def test_push_emissions_never_fails_ci_on_bad_data(tmp_path, capsys, rows):
+    path = emissions_csv(tmp_path, *rows)
+    assert push_emissions.main([str(path), "--url", "http://pg"], send=lambda *a: pytest.fail("pushed")) == 0
+    assert "not pushed" in capsys.readouterr().out
+
+
+def test_push_emissions_never_fails_ci_without_a_cluster(tmp_path, capsys):
+    def unreachable(*args):
+        raise urllib.error.URLError("connection refused")
+
+    path = emissions_csv(tmp_path, "t,ci,10,0.001,0.002\n")
+    assert push_emissions.main([str(path), "--url", "http://pg"], send=unreachable) == 0
+    assert "connection refused" in capsys.readouterr().out
+
+
+def test_push_emissions_missing_file_is_a_warning(tmp_path, capsys):
+    assert push_emissions.main([str(tmp_path / "none.csv"), "--url", "http://pg"]) == 0
+    assert "cannot read" in capsys.readouterr().out
+
+
+def test_push_uses_put_on_the_job_path(monkeypatch):
+    seen = {}
+
+    class Answer(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def urlopen(req, timeout):
+        seen.update(url=req.full_url, method=req.get_method(), body=req.data)
+        return Answer()
+
+    monkeypatch.setattr(push_emissions.urllib.request, "urlopen", urlopen)
+    push_emissions.push("http://pg/", "ci-tests", "x 1\n")
+    assert seen == {"url": "http://pg/metrics/job/ci-tests", "method": "PUT", "body": b"x 1\n"}

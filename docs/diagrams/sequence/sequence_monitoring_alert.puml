@@ -23,7 +23,9 @@ end
 note over Prom
   HighApiLatency:
   p95 of fairtag_http_request_duration_seconds > 2 s
-  for 5 minutes (SLO S2)
+  for 5 minutes, read routes only (GET), SLO S2.
+  POST /audits runs the matching (minutes, SLO S3)
+  and is not part of this alert.
 end note
 
 Prom -> Prom : condition true -> state PENDING

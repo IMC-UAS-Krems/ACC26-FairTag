@@ -59,7 +59,11 @@ else cache miss
     Scoring --> Main : CatalogueScore (same pairs, same score: N1)
 
     alt GREEN: full report now
-        Main -> ReportGen : build report(score)
+        Main -> ReportGen : generate(score, tier large)
+        loop for each chart
+            ReportGen -> LLMLarge : explain the chart (no prices)
+            LLMLarge --> ReportGen : short comment
+        end
         ReportGen --> Main : report
         Main -> DB : save_audit(..., COMPLETE, report)
     else AMBER / RED: report later (ADR-003)
@@ -71,8 +75,8 @@ else cache miss
     API --> Analyst : 200 score + report, or 202 score + "pending"
 end
 note over Main, ReportGen
-  The report generator adds one short LLM comment
-  per chart, with the same tier (ADR-021).
+  The report comments use the same tier as the matching
+  (ADR-021); if llm-large is not ready, llm-small writes them.
   If the full report fails, the audit is saved
   as report pending and the CronJob retries it.
 end note

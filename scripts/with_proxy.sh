@@ -9,6 +9,7 @@
 # Exports for the command:
 #   FAIRTAG_API_URL     e.g. "$FAIRTAG_API_URL/health"
 #   FAIRTAG_CARBON_URL  e.g. "$FAIRTAG_CARBON_URL/carbon/status"
+#   FAIRTAG_PUSHGATEWAY_URL  CI pushes its CodeCarbon footprint here (scripts/push_emissions.py)
 #
 # Usage: scripts/with_proxy.sh bash -c 'curl -fsS "$FAIRTAG_API_URL/health"'
 set -euo pipefail
@@ -28,5 +29,6 @@ done
 BASE="http://127.0.0.1:$PORT/api/v1/namespaces/$NS/services"
 export FAIRTAG_API_URL="$BASE/http:fairtag-api:8000/proxy"
 export FAIRTAG_CARBON_URL="$BASE/http:carbon-controller:8000/proxy"
+export FAIRTAG_PUSHGATEWAY_URL="$BASE/http:pushgateway:9091/proxy"
 
 "$@"
