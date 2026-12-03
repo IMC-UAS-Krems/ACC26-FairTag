@@ -5,8 +5,9 @@
 #   helm upgrade --install fairtag charts/fairtag -n fairtag --create-namespace \
 #     --set secrets.postgresPassword=<password>
 
-# Our own images. They are built inside minikube's Docker daemon
-# (eval $(minikube docker-env)), so Kubernetes must never try to pull them.
+# Our own images. They are built inside minikube's Docker daemon (single node:
+# eval $(minikube docker-env); zones and CD: minikube image build -n minikube),
+# so Kubernetes must never try to pull them.
 image:
   apiRepository: fairtag-api
   carbonRepository: fairtag-carbon

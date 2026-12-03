@@ -59,7 +59,7 @@ Usage: include "fairtag.optionalSecret" (dict "root" . "key" "ELECTRICITYMAPS_AP
 
 {{/*
 Multi-node (zones) only: keep a pod on the core node. Needed because
-- our images are built inside the core node's Docker (minikube docker-env),
+- our images are built inside the core node's Docker (minikube image build -n minikube),
   the other nodes don't have them (imagePullPolicy: Never)
 - node-local volumes (postgres) must not end up on another node
 The zone nodes then only run llm-large. Empty on a single-node cluster.

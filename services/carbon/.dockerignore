@@ -5,5 +5,3 @@
 .ruff_cache
 .venv
 venv
-Dockerfile
-.dockerignore

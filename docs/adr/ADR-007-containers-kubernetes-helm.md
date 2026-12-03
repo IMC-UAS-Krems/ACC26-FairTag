@@ -57,7 +57,7 @@ Containers on a shared cluster use the hardware better than one machine per serv
 
 ## Consequences
 
-- Images are built inside minikube's Docker (`eval $(minikube docker-env)`) with `imagePullPolicy: Never`, as in the course; no registry is needed.
+- Images are built inside minikube's Docker with `imagePullPolicy: Never`, as in the course; no registry is needed. By hand on a single node with `eval $(minikube docker-env)`; CD and the zone setup use `minikube image build -n minikube`, because minikube refuses `docker-env` on a multi-node cluster.
 - Ports: API `30080`, carbon controller `30081`, frontend `30501`, Prometheus `30900`, Grafana `32000`.
 - Fields that other components change at runtime (`replicas` of `llm-large` and of the API) are left out of the chart, so `helm upgrade` does not overwrite them.
 - Persistence test (N4): count the rows, delete the PostgreSQL pod, wait until `postgres-0` is Ready again, and count again (commands and result in the README, "Reliability tests"). While the database restarts, the API answers `503` instead of `500`.
