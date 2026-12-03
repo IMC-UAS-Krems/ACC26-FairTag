@@ -140,7 +140,7 @@ The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR
   - **Carbon-aware CD:** on a RED grid the deploy is deferred and retried hourly. Heavy jobs (AI evaluation) only run on GREEN. CodeCarbon measures the CO₂ of every CI test run.
 - **Dynamic behaviour:** when the level turns RED, the Carbon Controller calls the scaler, which scales `llm-large` to 0 replicas; requests use `llm-small`. The model stays cached on its volume, so switching back on does not re-download it. The DB stays on a persistent volume and does **not** move.
 - **Zone switch** (multi-node minikube, `zones.enabled=true`, ADR-016): every extra node stands for one country (`zone=AT`, `zone=NO`, ...). When another zone is clearly greener, the Carbon Controller calls `POST /move` and the scaler sets `llm-large`'s nodeSelector to that zone. With a rolling update, the old pod keeps serving until the new one is Ready. Each zone node keeps its own model cache, so moving back to a zone doesn't download the model again. Everything else stays on the core node.
-- **Availability during switches:** rolling updates with readiness probes and `maxUnavailable: 0` keep the API up during redeployments, and `llm-small` keeps serving while `llm-large` is off. First manual run (23.11.2026, single node, MacBook Intel): after RED the API kept answering; after GREEN `llm-large` was Ready again in about 10 s (model from the cache). The full N8 measurement is still `TODO`.
+- **Availability during switches:** rolling updates with readiness probes and `maxUnavailable: 0` keep the API up during redeployments, and `llm-small` keeps serving while `llm-large` is off. First manual run (23.11.2026, single node, MacBook Intel): after RED the API kept answering; after GREEN `llm-large` was Ready again in about 10 s (model from the cache). SLO run 02.12.2026 (docker compose, scaler dry-run): 100 % of 111 requests succeeded during the level and zone switches (T6b), 100 % of 266 over the whole run (T4), see the [SLO test report](carbon/slo-test-report.md).
 - **Security:** no secrets in the repo (passwords and tokens are Kubernetes Secrets), non-root containers, and only the scaler gets Kubernetes API rights, limited to `llm-large` (N3).
 
 ### Observability
@@ -170,14 +170,16 @@ Prometheus scrapes every pod annotated with `prometheus.io/scrape`. Grafana load
 
 ## Sustainability results
 
-`TODO: fill in with real measurements for the final submission` (`scripts/slo_test.py` prints the SLO rows, see the [SLO test report](carbon/slo-test-report.md)). What each carbon measure saves and costs: [Sustainability trade-offs](carbon/sustainability.md).
+Measured on 02.12.2026 on a MacBook Air (CPU only) with `scripts/slo_test.py`; details, misses and the CO₂ calculation in the [SLO test report](carbon/slo-test-report.md). What each carbon measure saves and costs: [Sustainability trade-offs](carbon/sustainability.md).
 
 | Scenario | gCO₂e / audit | Latency |
 |---|---|---|
-| Clean grid, large LLM, full report | | |
-| Dirty grid, small LLM, score only | | |
-| Cache hit | | |
-| Redeployment switch time | | |
+| Clean grid, large LLM, full report | 0.10 g (llm-large timed out on the CPU, llm-small answered) | 446 s |
+| Dirty grid, small LLM, score only | 0.04 g (AMBER) · 0.16 g (RED, German names) | 62 s · 144 s |
+| Cache hit | 0 g (no LLM) | 0.02 s (p95) |
+| Redeployment switch time | – | RED decided at the next check; zone move 3.8 min (dry-run); llm-large Ready in ~10 s from its cache (23.11.) |
+
+CO₂ over a simulated day compared with an always-large baseline: **56 % less** if only working time counts, **11 % less** if a loaded model uses as much power as a working one (not measured), see T8 in the report.
 
 ---
 
@@ -311,7 +313,8 @@ docs/                 documentation
 └── diagrams/         UML diagrams (PlantUML + PNG)
 services/             one folder per service (api, carbon, scaler, frontend), each with its own Dockerfile
 tests/                tests (run by CI, ≥ 90 % coverage)
-scripts/              helper scripts (local CI, minikube zones, port forwarding, carbon gate)
+scripts/              helper scripts (local CI, minikube zones, port forwarding, carbon gate, carbon demo, SLO test, CO₂ estimate)
+data/                 raw catalogues collected by hand (Bershka, Uniqlo) and synthetic ones, each with a format.yaml and a ground truth
 charts/fairtag/       Helm chart (Kubernetes manifests, Grafana dashboards, alert rules)
 .github/workflows/    CI/CD pipelines (ci, pr-title, release, cd)
 docker-compose.yml    local development setup
@@ -331,7 +334,7 @@ docker-compose.yml    local development setup
 - Write the sustainability trade-offs section
 - Build the simulation harness and live demo script
 - Define the carbon metrics and carbon Grafana panels
-- Build the report generator (Plotly charts and suggestions only; B handles storage and serving)
+- Build the report generator (Plotly charts and a short LLM comment per chart, no price suggestions, ADR-021; Lucía handles storage and serving)
 - Build the Streamlit frontend: login via API key, catalogue selection, score view, report view, pending-report status, carbon banner, past audits
 - Draft the C4 context/container diagram and the requirements traceability table
 - ADRs: carbon policy, model tiering, Electricity Maps + fallback, frontend stack, report generation
@@ -346,7 +349,7 @@ docker-compose.yml    local development setup
 - Write the Kubernetes manifests (deployments, services, persistent volume for the DB, CronJob manifest)
 - Write the Dockerfiles, Helm chart and a docker compose setup for local development
 - Set up CI/CD with GitHub Actions (test → build → deploy), wiring in everyone's tests
-- Implement the scaling/redeployment hook with RBAC (the endpoint A's controller calls)
+- Implement the scaling/redeployment hook with RBAC (the endpoint Jessica's Carbon Controller calls)
 - Measure availability and switch time during redeployment (N8): request success rate and downtime while the workload moves
 - Run a load and scalability test (N2): catalogues up to 10,000 products, 1–3 replicas, latency under load (e.g. Locust or k6)
 - Set up Prometheus and Grafana: system-health panels, and provisioning of everyone's panels from JSON
@@ -356,12 +359,12 @@ docker-compose.yml    local development setup
 - ADRs: Kubernetes, CI/CD, monitoring, auth
 - Diagrams: deployment diagram; sequences "Deploy new version" and "Monitoring alert"
 - Own tests
-- Stretch goal (only if time allows): infrastructure-level carbon estimate (Kepler or Cloud Carbon Footprint) to complement A's CO₂ estimates
+- Stretch goal (only if time allows): infrastructure-level carbon estimate (Kepler or Cloud Carbon Footprint) to complement Jessica's CO₂ estimates
 
 ### Irena Shaleva: Data and AI agent
 - Generate synthetic catalogues from the small real dataset
 - Label the ground-truth women's/men's pairs in the synthetic catalogues, for evaluating the matching
-- Build catalogue ingestion: read brand catalogues in any format, validate them (product, price, materials, gender) and load them into the database (F1)
+- Build catalogue ingestion: read brand catalogues in their own format (one `format.yaml` per brand, ADR-023), validate them (product, price, materials, gender) and load them into the database (F1)
 - Build the named matching agent (internal steps visible) with large and small LLM via Ollama, with the model tier exposed as a parameter
 - Make the matching output robust: validate the LLM's pair list against a fixed JSON format and fall back when the answer is invalid
 - Build the deterministic scoring service with determinism tests (N1)
@@ -370,7 +373,7 @@ docker-compose.yml    local development setup
 - Implement the cache layer (existing audits are never recomputed)
 - Build the AI evaluation suite (`tests/ai_eval`): F1 of the large and small model against the ground truth (S5), run by CD on a GREEN grid
 - Emit AI metrics (matching confidence, duration, model used, score distribution) and define the AI Grafana panels (`ai.json`)
-- Publish a sample JSON of a score and pair list early, so A can build the report and frontend against it
+- Publish a sample JSON of a score and pair list early, so Jessica can build the report and frontend against it
 - Replace the README scoring example with a real one from the synthetic data
 - ADRs: data generation, LLM matching with deterministic scoring, storage; review ADR-005 and ADR-006 from Checkpoint 1
 - Diagrams: domain-model class diagram; sequences "Request audit report" and "Retrieve cached report" (one database); re-render the PNGs
