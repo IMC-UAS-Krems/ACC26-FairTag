@@ -1,7 +1,7 @@
 # SLO test report
 
 Owner: Jessica Iozo
-Status: planned, results will be added after the test run
+Status: run on 02.12.2026
 
 ## Why we test this
 
@@ -20,7 +20,9 @@ Date of the test run: 02.12.2026 (Jessica)
 Laptop / hardware: MacBook Air (Apple Silicon, CPU only, no GPU), Docker Desktop
 Models used (large / small): `llama3.2:3b` / `qwen2.5:0.5b` (Ollama)
 
-**Deviation from the setup above:** Lucía's minikube cluster could not run on the day, so the run used `docker compose` on one laptop. The Scaler runs in `dry-run` there: it records the replicas and the zone instead of changing pods. T5 and T6 therefore show the controller's decisions and timing, not a real pod start; the real start of llm-large from its cache took about 10 s in the manual minikube run of 23.11.2026. Raw output: `scripts/slo_test.py --out` (JSON), not committed.
+**Deviation from the setup above:** Lucía's minikube cluster could not run on the day, so the run used `docker compose` on one laptop. The Scaler runs in `dry-run` there: it records the replicas and the zone instead of changing pods. T5 and T6 therefore show the controller's decisions and timing, not a real pod start; the real start of llm-large from its cache took about 10 s in the manual minikube run of 23.11.2026. Raw output: `scripts/slo_test.py --out` (JSON), not committed. The zone move itself was also run on a real 3-node minikube on 02.12.2026 (Lucía: core node, `minikube-m02` = AT, `minikube-m03` = NO): RED → llm-large off, GREEN → on, then AT → NO with a rolling update, availability 100 % (ADR-016).
+
+**Note on T5:** `POST /carbon/simulate` sets the level at once and marks it confirmed, so the two-readings rule of ADR-001 does not run. T5 therefore measures the path from the level change to the Scaler, not the full reaction time. With real readings the rule adds two checks, i.e. up to 10 minutes with the 5-minute interval, which is still within S6 (≤ 15 min).
 
 ## Tests
 
@@ -28,10 +30,10 @@ Models used (large / small): `llama3.2:3b` / `qwen2.5:0.5b` (Ollama)
 |---|---|---|---|
 | T1 | S2 saved report | 50 requests for a brand with a saved report, in each level | p95 under 2 s |
 | T2 | S3 new score | new analysis for 3 brands, in each level | p95 under 2 min |
-| T3 | S5 matching quality | compare the pairs of brand_b with the ground truth | F1 ≥ 0.95 (GREEN), ≥ 0.90 (AMBER, RED) |
+| T3 | S5 matching quality | compare the pairs of `pinkprice` (GREEN), `fairline` (AMBER) and `modehaus` (RED) with their ground truth | F1 ≥ 0.95 (GREEN), ≥ 0.90 (AMBER, RED) |
 | T4 | S1 availability | count failed requests during the whole test | ≥ 99 % |
 | T5 | S6 reaction to RED | the simulated value jumps from 100 to 400, measure until level is RED and llm-large is off | max. 15 min |
-| T6 | S6 zone switch | NO gets 100 better than AT, measure until llm-large runs in NO | max. 15 min |
+| T6 | S6 zone switch | one zone gets clearly cleaner than the zone of llm-large, measure until llm-large has moved (in the run: NO → AT) | max. 15 min |
 | T6b | S1 during the switch | while T5 and T6 run, send a request every 2 s and count the failed ones | ≥ 99 % successful |
 | T7 | S4 full report | in AMBER/RED the report is queued, then switch to GREEN and check if it gets created | under 5 min in GREEN, max. 24 h otherwise |
 | T8 | CO₂ saving | simulated day once with carbon-aware behaviour and once with the baseline (always large model, everything right away), compare the estimated gCO₂e | at least 30 % less |
@@ -52,7 +54,7 @@ T1 to T6b are done by the script. T7 and T8 we do by hand with Grafana, the save
 | T3 S5 matching F1 | AMBER | 0.97 | ≥ 0.90 | yes |
 | T3 S5 matching F1 | RED | 0.32 | ≥ 0.90 | **no** |
 | T4 S1 availability | all | 100.0 % of 266 requests | ≥ 99 % | yes |
-| T5 S6 reaction to RED | – | 0.0 min (simulated value, scaler dry-run) | ≤ 15 min | yes |
+| T5 S6 reaction to RED | – | 0.0 min (simulated value, scaler dry-run; see note) | ≤ 15 min | yes |
 | T6 S6 zone switch | – | 3.8 min (NO → AT, scaler dry-run) | ≤ 15 min | yes |
 | T6b S1 during the switch | – | 100.0 % of 111 requests | ≥ 99 % | yes |
 | T7 S4 full report | GREEN | not run (the report CronJob is not part of the compose run) | < 5 min | – |
@@ -82,6 +84,8 @@ How we calculated it (estimate, ADR-019: energy = power × time, CO₂ = energy 
 - **Baseline:** every analysis with llm-large at once. **FairTag:** GREEN audit and report with llm-large; AMBER/RED audit with llm-small, report later in a GREEN hour with llm-large.
 - **(b) only working time counts:** Ollama unloads a model after 5 minutes without requests, so a waiting model uses little power. Saving 56 %.
 - **(a) a loaded model uses as much power as a working one** (upper bound, `scripts/estimate_idle_co2.py`): baseline llm-large 24 h on; FairTag llm-large on 18 h (off in RED) plus llm-small 24 h. Saving 11 %.
+
+- **Measured, not estimated:** CI test run (CodeCarbon, measured): 641 tests, 27 s, 0.22 Wh, 0.024 g CO₂e (03.12.2026), from CodeCarbon in CI (ADR-019), shown in the system-health dashboard.
 
 **Result:** between 11 % and 56 % less CO₂, depending on the idle power, which we did not measure. The ≥ 30 % target holds if a waiting model uses clearly less power than a working one, which is what Ollama is built for; we could not prove it without a power meter.
 
