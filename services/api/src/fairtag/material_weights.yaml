@@ -2,8 +2,8 @@
 # (Checkpoint 1, "Scoring method": M = sum(material share x material value)).
 # Scale: 0 (lowest quality) to 10 (highest quality).
 #
-# This is configuration, not database data: change a value here (or in the
-# `fairtag-material-weights` ConfigMap in Kubernetes) and redeploy/restart.
+# This is configuration, not database data: change a value here and release a new
+# version (ADR-015). MATERIAL_WEIGHTS_FILE can point to another file for local experiments.
 # Keys are lower-case; the loader also normalises "Organic Cotton" -> "organic_cotton".
 version: 1
 materials:
@@ -16,7 +16,7 @@ materials:
   polyester: 3
   acrylic: 2
   elastane: 2
-  # Added 29.11 for the real Uniqlo data (Irena). Proposed values, to confirm with the team:
+  # Added 29.11 for the real Uniqlo data (Irena); confirmed by the team on 03.12.2026:
   cashmere: 9           # natural animal fibre, like wool but finer
   lyocell: 6            # cellulose fibre close to cotton in comfort and durability
   modal: 5              # improved viscose

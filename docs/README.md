@@ -28,7 +28,7 @@ It is also designed to be **energy-aware**: when the electricity grid is carbon-
 
 ## How scoring works
 
-1. **Material score** `M = Σ (material share × material value)`. Values: linen 9, organic cotton 8, wool 8, cotton 6, recycled polyester 5, viscose 4, polyester 3, acrylic 2, elastane 2.
+1. **Material score** `M = Σ (material share × material value)`. Values: linen 9, cashmere 9, organic cotton 8, wool 8, cotton 6, lyocell 6, recycled polyester 5, modal 5, viscose 4, polyamide 4, polyester 3, elastomultiester 3, acrylic 2, elastane 2.
 2. **Price per quality point** `Q = P / M`
 3. **Gap** `G = (Q_w − Q_m) / Q_m × 100%`
 4. **Equity score** `S = max(0, 100 − |G|)`, where 100 means perfectly fair.

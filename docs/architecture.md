@@ -25,10 +25,10 @@ The pricing-equity score compares each women's product with its men's counterpar
 
 | Material | Value | Material | Value |
 |---|---|---|---|
-| Linen | 9 | Recycled polyester | 5 |
-| Organic cotton | 8 | Viscose | 4 |
-| Wool | 8 | Polyester | 3 |
-| Cotton | 6 | Acrylic / elastane | 2 |
+| Linen / cashmere | 9 | Recycled polyester / modal | 5 |
+| Organic cotton | 8 | Viscose / polyamide | 4 |
+| Wool | 8 | Polyester / elastomultiester | 3 |
+| Cotton / lyocell | 6 | Acrylic / elastane | 2 |
 
 - **Step 1 – Material score:** M = sum of (material share × material value)
 - **Step 2 – Price per quality point:** Q = P ÷ M
