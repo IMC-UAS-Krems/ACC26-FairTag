@@ -23,6 +23,8 @@ data:
   ELECTRICITYMAPS_URL: {{ .Values.carbon.electricityMapsUrl | quote }}
   HTTP_TIMEOUT_S: {{ .Values.config.httpTimeoutS | quote }}
   REPORT_TIME_BUDGET_S: {{ .Values.worker.reportTimeBudgetS | quote }}
+  # The report CronJob pushes its counters here (pushgateway.yaml); "" = no push
+  PUSHGATEWAY_URL: {{ if .Values.monitoring.enabled }}"http://pushgateway:9091"{{ else }}""{{ end }}
   POSTGRES_DB: {{ .Values.postgres.database | quote }}
   # Zone switch: zones the Carbon Controller may choose from ("" = disabled)
   FAIRTAG_ZONES: {{ if .Values.zones.enabled }}{{ join "," .Values.zones.names | quote }}{{ else }}""{{ end }}

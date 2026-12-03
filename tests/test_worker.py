@@ -165,3 +165,39 @@ def test_main_runs_real_orchestrator_with_fakes():
     orch = Orchestrator(Settings(), store, None, None, None, None, gen)
     assert worker.main(Settings(), _status("RED"), orch) == 0
     assert gen.calls == [("oldest", ModelTier.SMALL)]
+
+
+# --- Pushgateway (ADR-019): the CronJob pushes its counters before it ends ---------------
+
+
+def test_push_metrics_does_nothing_without_a_pushgateway():
+    calls = []
+    assert worker.push_metrics(Settings(), push=lambda *a, **k: calls.append(k)) is False
+    assert calls == []
+
+
+def test_push_metrics_pushes_the_report_counters_as_job_report_worker():
+    calls = []
+    settings = Settings(pushgateway_url="http://pushgateway:9091")
+    assert worker.push_metrics(settings, push=lambda url, **k: calls.append((url, k))) is True
+    url, kwargs = calls[0]
+    assert (url, kwargs["job"]) == ("http://pushgateway:9091", "report-worker")
+    names = {m.name for m in kwargs["registry"].collect()}
+    assert {"fairtag_energy_wh", "fairtag_co2_grams", "fairtag_report_failures"} <= names
+
+
+def test_a_failed_push_only_logs_a_warning(caplog):
+    def refuse(*args, **kwargs):
+        raise OSError("connection refused")
+
+    settings = Settings(pushgateway_url="http://pushgateway:9091")
+    assert worker.push_metrics(settings, push=refuse) is False
+    assert "could not push metrics" in caplog.text
+
+
+def test_main_pushes_after_processing(monkeypatch):
+    pushed = []
+    monkeypatch.setattr(worker, "push_metrics", lambda s: pushed.append(s.pushgateway_url))
+    settings = Settings(pushgateway_url="http://pushgateway:9091")
+    assert worker.main(settings, _status("GREEN"), _FakeOrchestrator()) == 0
+    assert pushed == ["http://pushgateway:9091"]
