@@ -9,6 +9,12 @@ model (carbon-design.md).
 
 build_orchestrator() connects the orchestrator to the real collaborators; the
 API uses it too (one orchestrator per process).
+
+The CronJob pod ends after a few minutes, before Prometheus could scrape it. So at
+the end it pushes its report counters (energy, CO2, failures, comment fallbacks)
+to the Pushgateway (push_metrics, ADR-019). The Pushgateway keeps the values of the
+last run. A failed push only logs a warning: the reports are saved anyway, and
+each report keeps its own footprint.
 """
 
 import logging
@@ -17,13 +23,16 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 
 import httpx
+from prometheus_client import CollectorRegistry, push_to_gateway
 
 from fairtag.config import Settings, get_settings
 from fairtag.domain import ModelTier
+from fairtag.energy import CO2_GRAMS, CO2_PER_RUN, ENERGY_WH
 from fairtag.logs import setup_logging
 from fairtag.matching import MatchingAgent
 from fairtag.orchestrator import Orchestrator
-from fairtag.report_generator import PlotlyReportGenerator
+from fairtag.report_generator import COMMENT_FALLBACKS, PlotlyReportGenerator
+from fairtag.reports import REPORT_FAILURES
 from fairtag.scoring import score_catalogue
 from fairtag.storage import build_stores
 
@@ -108,6 +117,35 @@ def build_orchestrator(settings: Settings) -> Orchestrator:
     )
 
 
+PUSH_JOB = "report-worker"  # job label in Prometheus (the scrape job uses honor_labels)
+COMMENT_FALLBACK_KINDS = ("large_to_small", "no_model", "invalid_answer", "price_filter")
+PUSHED_METRICS = (ENERGY_WH, CO2_GRAMS, CO2_PER_RUN, REPORT_FAILURES, COMMENT_FALLBACKS)
+
+
+def push_metrics(settings: Settings, push=push_to_gateway) -> bool:
+    """Push the report counters of this run to the Pushgateway; False if there is none or it fails."""
+    if not settings.pushgateway_url:
+        return False
+    # Every run is a new process. A series that only appears when a report was made would
+    # start at its first value, and increase() would miss that value. So every run pushes
+    # every series (0 or this run's value), and Prometheus sees a normal counter with resets.
+    for tier in ModelTier:
+        for metric in (ENERGY_WH, CO2_GRAMS, CO2_PER_RUN):
+            metric.labels("report", tier.value)
+    for kind in COMMENT_FALLBACK_KINDS:
+        COMMENT_FALLBACKS.labels(kind)
+    registry = CollectorRegistry()
+    for metric in PUSHED_METRICS:
+        registry.register(metric)
+    try:
+        push(settings.pushgateway_url, job=PUSH_JOB, registry=registry, timeout=settings.http_timeout_s)
+    except Exception as exc:  # boundary: the reports are saved; only the dashboard misses this run
+        log.warning("could not push metrics to %s: %s", settings.pushgateway_url, exc)
+        return False
+    log.info("pushed report metrics to %s (job %s)", settings.pushgateway_url, PUSH_JOB)
+    return True
+
+
 def main(
     settings: Settings | None = None,
     client: httpx.Client | None = None,
@@ -122,6 +160,7 @@ def main(
         queue_allowed=signal.queue_allowed, tier=signal.tier, intensity=signal.intensity
     )
     log.info("processed %d pending report(s)", processed)
+    push_metrics(settings)
     return 0
 
 

@@ -78,7 +78,7 @@ UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs:
 | **Scaler (scaling hook)** | The only component allowed to change `llm-large` through the Kubernetes API: scale it (0 ↔ 1, `POST /scale`) and move it to another zone (`POST /move`); called by the Carbon Controller | Lucía |
 | **Matching agent** | "FairTag Matchmaker": LLM agent (via Ollama, large or small model) that pairs women's/men's products in visible steps, with fallbacks; plain Python, no agent framework (`services/api/src/fairtag/matching.py`, [design](data-ai/data-ai-design.md)) | Irena |
 | **Scoring engine** | Deterministic weighted-material formula (`services/api/src/fairtag/scoring.py`, [design](data-ai/data-ai-design.md)) | Irena |
-| **Report Generator** | Plotly charts, statistics and suggestions (clean grid only) | Jessica |
+| **Report Generator** | Plotly charts and one short LLM comment per chart, no price suggestions (GREEN, or after 24 h with the small model) | Jessica |
 | **Report CronJob** | Picks up PENDING reports and processes them when the Carbon Controller allows it | Jessica (script), Lucía (manifest) |
 | **PostgreSQL** | Catalogues, audit results, report queue; persistent volume, so no data is lost on restart (N4) | Irena (schema), Lucía (deployment) |
 | **Ollama** `llm-small` / `llm-large` | `qwen2.5:0.5b` / `llama3.2:3b` (configurable); models cached on a volume | Lucía (deployment) |

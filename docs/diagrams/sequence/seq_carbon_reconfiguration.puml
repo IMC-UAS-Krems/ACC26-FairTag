@@ -16,6 +16,7 @@ skinparam note {
 }
 skinparam responseMessageBelowArrow true
 hide footbox
+autonumber
 
 title Carbon-driven reconfiguration
 
@@ -28,28 +29,11 @@ participant "llm-large\n(new zone)" as new
 participant "Main Orchestrator" as orch
 
 loop every 5 minutes
-  cc -> em : request carbon intensity (per zone)
-  em --> cc : carbon intensity (gCO2/kWh)
+  cc -> em : request carbon intensity (every allowed zone)
+  em --> cc : carbon intensity per zone (gCO2/kWh)
   note over cc : if there is no value:\nsimulated value or AMBER
 
-  cc -> cc : check level\n(new range 2 times in a row?)
-
-  alt level changes to RED
-    cc -> scal : POST /scale (llm-large, 0 replicas)
-    scal -> k8s : scale llm-large to 0
-    k8s -> old : stop pod
-  else level changes from RED to AMBER or GREEN
-    cc -> scal : POST /scale (llm-large, 1 replica)
-    scal -> k8s : scale llm-large to 1
-    k8s -> old : start pod (model from cache)
-  else level stays the same
-    opt Scaler has not accepted the replicas for this level yet (e.g. it was restarting)
-      cc -> scal : POST /scale (same replicas again)
-      note right : idempotent: no Kubernetes call\nif nothing changes
-    end
-  end
-
-  cc -> cc : check zones\n(other zone >= 50 g better,\n2 times in a row, cooldown over?)
+  cc -> cc : decide the zone first\n(other zone >= 50 g better,\n2 times in a row, cooldown over?)
 
   opt zone switch
     cc -> scal : POST /move (llm-large, zone NO)
@@ -58,7 +42,27 @@ loop every 5 minutes
     note over old : keeps answering\nuntil the new pod is ready
     new --> k8s : ready
     k8s -> old : stop old pod
-    scal --> cc : moved
+    scal --> cc : moved (zone NO)
+  end
+
+  cc -> cc : then decide the level for the zone of llm-large\n(new range 2 times in a row?)
+
+  alt level changes to RED
+    cc -> scal : POST /scale (llm-large, 0 replicas)
+    scal -> k8s : scale llm-large to 0
+    k8s -> old : stop pod
+    scal --> cc : accepted (0 replicas)
+  else level changes from RED to AMBER or GREEN
+    cc -> scal : POST /scale (llm-large, 1 replica)
+    scal -> k8s : scale llm-large to 1
+    k8s -> old : start pod (model from cache)
+    scal --> cc : accepted (1 replica)
+  else level stays the same
+    opt Scaler has not accepted the replicas for this level yet (e.g. it was restarting)
+      cc -> scal : POST /scale (same replicas again)
+      note right : idempotent: no Kubernetes call\nif nothing changes
+      scal --> cc : accepted
+    end
   end
 end
 
