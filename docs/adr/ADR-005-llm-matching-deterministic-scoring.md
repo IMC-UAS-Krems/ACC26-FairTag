@@ -50,5 +50,5 @@ Keeping the LLM to one task, with a shortlist and batches of 10, keeps the token
 ## Consequences
 
 - Determinism tests: `tests/test_scoring.py` (100 runs and random order give identical output).
-- AI evaluation: `tests/ai_eval` compares the pairs with the hand-labelled ground truth (F1 ≥ 0.95 large, ≥ 0.90 small); CD runs it only on a GREEN grid (ADR-012).
+- AI evaluation: `tests/ai_eval` compares the pairs with the hand-labelled ground truth of Uniqlo, Bershka and the synthetic `modehaus` catalogue (F1 ≥ 0.95 large, ≥ 0.90 small) and reports how many pairs needed no LLM call; CD runs it only on a GREEN grid (ADR-012). Uniqlo alone is not enough, because the name rules already reach F1 1.0 there; Bershka and `modehaus` (`xfail`, not strict) show what the LLM adds.
 - Matching metrics (duration, model used, confidence, fallbacks) are on the AI dashboard (`ai.json`).

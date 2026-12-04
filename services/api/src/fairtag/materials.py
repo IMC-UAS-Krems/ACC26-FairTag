@@ -1,8 +1,8 @@
 """Material quality weights loaded from configuration, not from a database (owner: Irena, ADR-015).
 
 Default file: `material_weights.yaml` next to this module (baked into the image).
-Override: set MATERIAL_WEIGHTS_FILE, e.g. to a ConfigMap mounted at
-/etc/fairtag/material_weights.yaml in Kubernetes.
+A change to the weights is released as a new version (ADR-015); MATERIAL_WEIGHTS_FILE
+can point to another file for local experiments.
 
 The scoring formula itself (M = sum(share x value), Q = P / M, ...) is
 implemented by the backend team; it should only read values through

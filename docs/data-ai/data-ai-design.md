@@ -2,7 +2,7 @@
 
 Owner: Irena. This file explains the data and AI part of FairTag: the data, the matching agent, the scoring and how the results are stored. The decisions behind it are in the ADRs listed at the end.
 
-## Status (29.11.2026)
+## Status (03.12.2026)
 
 | Part | Status | Where |
 |---|---|---|
@@ -26,7 +26,7 @@ catalogue (any format) --ingestion--> Product rows in PostgreSQL
            Pairs --scoring (fixed formula)--> CatalogueScore --> report store (cache)
 ```
 
-The LLM is used **only** to find the pairs. Everything after that is plain code, so the result can be explained step by step and is always the same for the same pairs (ADR-005).
+The LLM finds the pairs and, in the full report, writes a short comment per chart (ADR-021). It never computes or changes a number; everything else is plain code, so the result can be explained step by step and is always the same for the same pairs (ADR-005).
 
 ## 2. Matching agent: FairTag Matchmaker
 
@@ -84,7 +84,7 @@ The orchestrator gets these objects through its constructor (`orchestrator.py`).
 
 | Field | Meaning |
 |---|---|
-| `status` | `complete` or `report_pending` |
+| `status` | `complete`, `report_pending` or `failed` (report failed 3 times) |
 | `model_tier`, `model_name` | which LLM found the pairs |
 | `result.score` | catalogue score 0–100 (`null` if no pairs were found) |
 | `result.categories[]` | per product type: `score`, `pair_count`, `mean_gap_pct`, `mean_abs_gap_pct`, `women_pay_more`, `men_pay_more` |
@@ -112,9 +112,11 @@ Emitted on the API's `/metrics`, so Prometheus scrapes them automatically. The d
 
 ## 8. AI evaluation (SLO S5)
 
-`tests/ai_eval/test_matching_quality.py` runs the deployed large and small model on the 20 hand-labelled Uniqlo pairs and checks F1 ≥ 0.95 (large) and ≥ 0.90 (small). CD runs it only on a GREEN grid, because it makes many LLM calls (ADR-012). The arithmetic (`fairtag.evaluation`) is tested in normal CI.
+`tests/ai_eval/test_matching_quality.py` runs the deployed large and small model on three hand-labelled catalogues: Uniqlo (20 pairs, real), Bershka (7 pairs, real) and `modehaus` (20 pairs, synthetic, German), and checks F1 ≥ 0.95 (large) and ≥ 0.90 (small). The summary also says how many pairs came from the same-name step (no LLM call), so the LLM's share is visible. Uniqlo is the sanity check; Bershka and `modehaus` are marked `xfail` (not strict), because their names differ and the small model does not reach S5 there. CD runs it only on a GREEN grid, because it makes many LLM calls (ADR-012). The arithmetic (`fairtag.evaluation`) is tested in normal CI.
 
 **Finding (29.11.2026):** on Uniqlo, even the rule-based fallback alone finds all 20 pairs (F1 = 1.0), because Uniqlo names women's and men's versions almost identically. Uniqlo is therefore an easy case; the value of the LLM has to be shown on catalogues where names differ (Bershka, synthetic catalogues).
+
+**Measured without any LLM (03.12.2026, both models unreachable, only the same-name step and the name rules):** Uniqlo F1 1.000 (20 correct, 13 by the same-name step), Bershka F1 0.250 (1 of 7), `modehaus` F1 0.333 (4 of 20). With the small model on a laptop (03.12.2026): Uniqlo F1 0.976 (20 correct, 1 wrong). On Bershka and `modehaus` the gap between these numbers and the F1 of the models is what the LLM adds; the SLO run of 02.12.2026 measured 0.32 for `modehaus` with the small model, below S5. This is a known limit for German and Bershka-style names, not a bug.
 
 **Fix after the review (02.12.2026):** a real minikube run had found only 3 of 20 Uniqlo pairs and 2 wrong ones in 544 s, because dropped LLM suggestions were lost and the fallback accepted weak name matches. With the same-name step, the rescue of unanswered items and the minimum similarity, the agent finds all 20 Uniqlo pairs with no wrong pair even if the LLM answers nothing (precision 1.0, recall 1.0), and 13 of the 20 pairs need no LLM call.
 

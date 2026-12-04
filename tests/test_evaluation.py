@@ -16,7 +16,8 @@ class FakeMatcher:
         self.pairs, self.tier_used = pairs, tier_used
 
     def match(self, products, tier):
-        return MatchResult(tuple(self.pairs), self.tier_used or tier, "fake", 2.0)
+        steps = ("group 'tee': 2 women's / 2 men's items", "same name: 1 pairs without the LLM")
+        return MatchResult(tuple(self.pairs), self.tier_used or tier, "fake", 2.0, steps)
 
 
 def quality(tp=0, fp=0, fn=0, tier=ModelTier.SMALL, used=None) -> MatchQuality:
@@ -53,3 +54,9 @@ def test_fallback_to_the_small_model_does_not_count_for_the_large_target():
     assert q.f1 == 1.0
     assert not q.meets_target()
     assert "fake (small): F1 1.000 (target 0.95)" in q.summary()
+
+
+def test_summary_shows_how_many_pairs_needed_no_llm():
+    q = evaluate(FakeMatcher([Pair(W1, M1), Pair(W2, M2)]), [], TRUTH, ModelTier.SMALL)
+    assert q.same_name_pairs == 1
+    assert "1 of 2 pairs by the same-name step (no LLM)" in q.summary()

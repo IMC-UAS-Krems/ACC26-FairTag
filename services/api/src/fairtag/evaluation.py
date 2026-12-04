@@ -9,6 +9,7 @@ it only on a GREEN grid (ADR-012), because it makes many LLM calls. Normal CI te
 arithmetic with fakes.
 """
 
+import re
 from dataclasses import dataclass
 
 from fairtag.domain import ModelTier, Product
@@ -17,6 +18,7 @@ from fairtag.interfaces import Matcher
 F1_TARGETS = {ModelTier.LARGE: 0.95, ModelTier.SMALL: 0.90}  # SLO S5 (README, non-functional targets)
 
 PairIds = tuple[str, str]  # (women's product id, men's product id)
+SAME_NAME_STEP = re.compile(r"same name: (\d+) pairs without the LLM")  # step text of the matching agent
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,7 @@ class MatchQuality:
     false_positives: int
     false_negatives: int
     duration_s: float
+    same_name_pairs: int = 0  # pairs found by the same-name step, i.e. without any LLM call
 
     @property
     def precision(self) -> float:
@@ -53,7 +56,9 @@ class MatchQuality:
             f"{self.model_name} ({self.tier_used.value}): F1 {self.f1:.3f} "
             f"(target {F1_TARGETS[self.tier_requested]:.2f}), precision {self.precision:.3f}, "
             f"recall {self.recall:.3f}, {self.true_positives} correct, {self.false_positives} wrong, "
-            f"{self.false_negatives} missed, {self.duration_s:.1f} s"
+            f"{self.false_negatives} missed, {self.duration_s:.1f} s; "
+            f"{self.same_name_pairs} of {self.true_positives + self.false_positives} pairs by the same-name step "
+            "(no LLM), the rest by the LLM or the name-rule fallback"
         )
 
 
@@ -69,4 +74,5 @@ def evaluate(matcher: Matcher, products: list[Product], truth: set[PairIds], tie
         false_positives=len(found - truth),
         false_negatives=len(truth - found),
         duration_s=result.duration_s,
+        same_name_pairs=sum(int(m[1]) for s in result.steps if (m := SAME_NAME_STEP.match(s))),
     )

@@ -36,7 +36,7 @@ No crawler traffic. Each page was opened once; the data is loaded into the datab
 ## Consequences
 
 - The README and the architecture document no longer say "synthetic only".
-- New materials found in the real data were added to `material_weights.yaml` (to be confirmed by the team).
+- New materials found in the real data were added to `material_weights.yaml` (confirmed by the team on 03.12.2026).
 - The AI evaluation (SLO S5) uses the hand-labelled pairs in `ground_truth.csv`.
 - H&M (02.12.2026) is not loaded: for 24 of 35 collected products the shop gives no full material composition ("Cotton, denim (no percentages given)", "at least 66% recycled polyester"). Without the shares the material score cannot be computed, and guessing them would put invented numbers into the pink tax score. This is a finding about transparency in itself.
 - Limitation: a new brand needs a small `format.yaml` that maps its columns and wording (written once, no code change). The first project idea (27.10.2026) had brands upload their raw file; we dropped the upload on 30.10.2026 (catalogues are preloaded, ADR-006). Next step: the LLM drafts the `format.yaml` from the column names and a few rows, and a person checks it before the import. The numbers are still read by the rules, so the LLM never decides a price or a material share (ADR-005).
@@ -54,4 +54,4 @@ No crawler traffic. Each page was opened once; the data is loaded into the datab
 
 Limits: prices and compositions only vary within the planted cases, so the synthetic data tests the method, not the market; real findings come from `data/raw`.
 
-Rule-based matching alone (no LLM) finds every pair in `fairline` and `pinkprice` (F1 = 1.0, Uniqlo-style names), but only 1 in 5 in `modehaus` (F1 = 0.33, Bershka-style German names). This is the same pattern as in the real data (Uniqlo 1.0, Bershka 0.44): `modehaus` and `bershka` are the catalogues that show whether the LLM step adds quality.
+Rule-based matching alone (no LLM) finds every pair in `pinkprice` (F1 = 1.0) and 19 of 20 in `fairline` (F1 = 0.974), both with Uniqlo-style names, but only 1 in 5 in `modehaus` (F1 = 0.33, Bershka-style German names). This is the same pattern as in the real data (Uniqlo 1.0, Bershka 0.25): `modehaus` and `bershka` are the catalogues that show whether the LLM step adds quality.
