@@ -58,4 +58,4 @@ The difference between zones is often several hundred gCO₂/kWh, so moving the 
 
 - The zone list is read from the shared config, not hard-coded.
 - The SLO test checks how long a switch takes (S6, max. 15 minutes) and if requests still work during the switch (S1).
-- The frontend shows the current zone and when the model moved.
+- The frontend banner shows the current zone of llm-large.

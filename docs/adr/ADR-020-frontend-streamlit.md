@@ -47,5 +47,5 @@ The frontend is small and does not use an LLM, so its energy use is very low. It
 ## Consequences
 
 - The frontend gets its own Dockerfile and Helm template, like the other services.
-- It needs the API key from a Kubernetes Secret.
+- The user logs in with the brand's API key; the frontend keeps it in the browser session only (the frontend pod has no key).
 - The score and pair JSON format must be agreed with the data and AI part early.

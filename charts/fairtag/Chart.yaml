@@ -2,7 +2,8 @@ apiVersion: v2
 name: fairtag
 description: FairTag - carbon-aware pricing-equity audits for fashion catalogues
 type: application
-# Chart version: bump when the templates change.
+# Chart version: stays fixed. The chart is not published to a chart repository;
+# CD installs it from the release tag, so the release version identifies it.
 version: 0.1.0
 # App version: default image tag. CD overrides it with the released version
 # (helm upgrade ... --set image.tag=X.Y.Z), see .github/workflows/cd.yaml.

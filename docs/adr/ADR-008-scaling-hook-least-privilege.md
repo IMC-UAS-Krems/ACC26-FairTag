@@ -21,7 +21,7 @@ We use option 3.
 - `POST /scale` with `{"deployment": "llm-large", "replicas": 0 | 1, "reason": "level RED"}`; `GET /scale/llm-large` returns desired and ready replicas (used to measure switch time, N8).
 - An allow-list (`llm-large`) and a maximum of 1 replica are checked in the code. RBAC enforces the same allow-list again: a Role with `get` on that deployment and `get/patch/update` on `deployments/scale`, nothing else.
 - Callers must send a shared token (`X-Scaler-Token`), stored in a Kubernetes Secret that is generated on install.
-- The service is only reachable inside the cluster (ClusterIP). Every other pod runs with `automountServiceAccountToken: false`.
+- The service is only reachable inside the cluster (ClusterIP). Every other pod runs with `automountServiceAccountToken: false`, except Prometheus: it needs a read-only Role (pods, services, endpoints) to find its scrape targets (ADR-013).
 - Requests are idempotent: if the replica count is already right, no Kubernetes call is made.
 
 ## Trade-offs

@@ -68,53 +68,7 @@ The pricing-equity score compares each women's product with its men's counterpar
 
 ## Architecture Decision Records (ADRs)
 
-### Central Orchestrator & Energy Policy
-
-Audit requests require dynamic execution paths depending on report availability and grid emissions. We are queuing the full report and will be available only once the energy is suitable. This enforces consistent carbon-aware routing across all incoming requests
-
-### Audit Result Caching
-
-Re-running LLM garment matching for previously audited brands causes unnecessary energy consumption. We will serve existing reports directly from the database when available.
-
-### Carbon-Aware Model Tiering
-
-Neural model size directly impacts inference energy draw. We will route requests to a large LLM during low-carbon grid periods and switch to a lightweight/small LLM when grid carbon intensity is high. This lowers immediate operational power consumption during high-emissions grid hours
-
-### LLM Matching with Deterministic Scoring
-
-Product catalogues contain unstructured text and can have different formats depending on the brands, but equity scores must remain transparent and repeatable. We will use an LLM Matching Agent to identify equivalent male and female garment pairs, but compute final equity scores using a fixed weighted material formula.
-
-### Hand-collected Product Data (updated 29.11.2026, ADR-023)
-
-Scraping scripts were blocked by the shops, so we collected real product pages by hand (Uniqlo, Bershka; H&M collected but not loaded, see ADR-023) and generate larger synthetic catalogues from this data. Both are loaded into the database by the ingestion step.
-
----
-
-## Architecturally significant use cases
-
-### UC1: Analyse brand
-
-| | |
-|---|---|
-| **Actor / trigger** | User / API Client |
-| **Main flow** | Clean Energy Grid: Analyzes the catalog and returns the full report |
-| **Alternative** | Branching; High Carbon Grid = safes the score & queues the processing |
-
-### UC2: Process pending reports
-
-| | |
-|---|---|
-| **Actor / trigger** | System Scheduler (Cron Job Component) |
-| **Main flow** | Checks for pending reports > process them when the energy is clean |
-| **Significant** | Higher control about the energy usage |
-
-### UC3: View audit or report
-
-| | |
-|---|---|
-| **Actor / trigger** | User / API Client |
-| **Main flow** | Instantly fetch an existing audit without re-running the process |
-| **Significant** | Lower energy & resources |
+See [`adr/`](adr/): one file per decision, with context, options, trade-offs (including sustainability) and consequences. The list with a one-line summary of each is in the [README](README.md#architecture-decisions).
 
 ---
 

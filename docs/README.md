@@ -28,9 +28,14 @@ It is also designed to be **energy-aware**: when the electricity grid is carbon-
 
 ## How scoring works
 
-Each women's/men's pair gets an **equity score** `S = max(0, 100 − |G|)`, where 100 means perfectly fair. `G` is the gap in price per material-quality point between the women's and the men's product (`Q = P / M`, with material score `M = Σ share × material value`). All steps: [Data and AI design](data-ai/data-ai-design.md#3-scoring). The material values are configuration in [`material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) (ADR-015).
+1. **Material score** `M = Σ (material share × material value)`. Values: linen 9, organic cotton 8, wool 8, cotton 6, recycled polyester 5, viscose 4, polyester 3, acrylic 2, elastane 2.
+2. **Price per quality point** `Q = P / M`
+3. **Gap** `G = (Q_w − Q_m) / Q_m × 100%`
+4. **Equity score** `S = max(0, 100 − |G|)`, where 100 means perfectly fair.
 
-*Example* (synthetic brand `pinkprice` in [`data/synthetic`](../data/synthetic), generated from the real Uniqlo data): the women's PUFFERTECH Jacket costs €59.90 in 50% polyamide / 50% polyester (M = 0.5 × 4 + 0.5 × 3 = 3.5, Q = 17.11); the men's version costs the same €59.90 in 100% polyamide (M = 4, Q = 14.97). Same price, cheaper fabric: G = +14.29%, so **S = 85.71**, and the gap would be 0 at a women's price of €52.41. A pink-tax pair in the same catalogue, a women's PUFFERTECH Parka at €92.90 vs. €69.90 for the men's (both 100% polyamide), gives G = +32.90% and S = 67.10. The whole `pinkprice` catalogue scores **81.56**; the all-fair brand `fairline` scores 100.
+*Example* (synthetic brand `pinkprice` in [`data/synthetic`](../data/synthetic), generated from the real Uniqlo data): the women's PUFFERTECH Jacket costs €59.90 in 50% polyamide / 50% polyester (M = 0.5 × 4 + 0.5 × 3 = 3.5, Q = 17.11); the men's version costs the same €59.90 in 100% polyamide (M = 4, Q = 14.97). Same price, cheaper fabric: G = +14.29%, so **S = 85.71**, and the gap would be 0 at a women's price of €52.41. A pink-tax pair in the same catalogue, a women's PUFFERTECH Parka at €92.90 vs. €69.90 for the men's (both 100% polyamide), gives G = +32.90% and S = 67.10. The whole `pinkprice` catalogue scores **81.56**; the all-fair brand `fairline` scores 100. Details: [Data and AI design](data-ai/data-ai-design.md).
+
+The material values are **configuration**: they live in [`services/api/src/fairtag/material_weights.yaml`](../services/api/src/fairtag/material_weights.yaml) and are validated at startup (every value must be a number from 0 to 10).
 
 The LLM **never calculates a number**: it finds the women's/men's pairs and, in the full report, writes short comments on the charts. Scoring is plain code, which keeps results explainable and repeatable (ADR-005, ADR-021).
 

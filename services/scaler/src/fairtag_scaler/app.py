@@ -16,6 +16,7 @@ Safety rules (least privilege, N3):
 import logging
 import os
 import secrets
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
@@ -24,7 +25,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, generate_latest
 from pydantic import BaseModel, Field
 
-from fairtag_scaler.backends import BackendError, DryRunBackend, KubernetesBackend, ScaleBackend
+from fairtag_scaler.backends import BackendError, BackendKind, DryRunBackend, KubernetesBackend, ScaleBackend
 
 # uvicorn only configures its own loggers; without this our "scale/move" lines
 # (with timestamps and reasons, used to measure switch times) are not printed.
@@ -32,13 +33,18 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger("fairtag.scaler")
 
 
+# ------------------------------------------------------------------ settings
+
+
 def _env_list(name: str, default: str) -> tuple[str, ...]:
-    return tuple(x.strip() for x in os.environ.get(name, default).split(",") if x.strip())
+    """Comma-separated environment variable -> tuple, without blanks."""
+    return tuple(item.strip() for item in os.environ.get(name, default).split(",") if item.strip())
 
 
 @dataclass(frozen=True)
 class Settings:
-    backend: str = field(default_factory=lambda: os.environ.get("SCALER_BACKEND", "kubernetes"))
+    # An unknown SCALER_BACKEND raises at startup instead of silently scaling the real cluster.
+    backend: BackendKind = field(default_factory=lambda: BackendKind(os.environ.get("SCALER_BACKEND", "kubernetes")))
     namespace: str = field(default_factory=lambda: os.environ.get("POD_NAMESPACE", "fairtag"))
     allowed: tuple[str, ...] = field(default_factory=lambda: _env_list("SCALER_ALLOWED", "llm-large"))
     max_replicas: int = field(default_factory=lambda: int(os.environ.get("SCALER_MAX_REPLICAS", "1")))
@@ -55,11 +61,12 @@ def get_settings() -> Settings:
 
 @lru_cache(maxsize=1)
 def get_backend() -> ScaleBackend:
-    s = get_settings()
-    if s.backend == "dry-run":
+    """The backend chosen by SCALER_BACKEND, created once per process."""
+    settings = get_settings()
+    if settings.backend == BackendKind.DRY_RUN:
         log.warning("SCALER_BACKEND=dry-run: nothing is really scaled or moved")
-        return DryRunBackend(initial_zone=s.zones[0] if s.zones else None)
-    return KubernetesBackend(s.namespace, s.zone_label)
+        return DryRunBackend(initial_zone=settings.zones[0] if settings.zones else None)
+    return KubernetesBackend(settings.namespace, settings.zone_label)
 
 
 def warm_up() -> None:
@@ -74,19 +81,21 @@ def warm_up() -> None:
         backend = get_backend()
         allowed = get_settings().allowed
         if allowed:
-            st = backend.get(allowed[0])
-            log.info("ready: %s has %d replica(s), zone %s", st.deployment, st.replicas, st.zone)
-    except Exception as exc:  # noqa: BLE001 - startup must not crash on a missing cluster
+            status = backend.get(allowed[0])
+            log.info("ready: %s has %d replica(s), zone %s", status.deployment, status.replicas, status.zone)
+    except Exception as exc:  # boundary: startup must not crash on a missing cluster
         log.warning("backend not ready at startup: %s", exc)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     warm_up()
     yield
 
 
 app = FastAPI(title="FairTag scaling hook", lifespan=lifespan)
+
+# ------------------------------------------------------------------ metrics
 
 SCALE_REQUESTS = Counter(
     "fairtag_scale_requests_total",
@@ -97,6 +106,8 @@ DESIRED = Gauge("fairtag_scaler_desired_replicas", "Last replica count set by th
 ZONE = Gauge(
     "fairtag_scaler_zone", "1 for the zone the deployment is pinned to, 0 for the others", ["deployment", "zone"]
 )
+
+# ------------------------------------------------------------------ checks
 
 
 class ScaleRequest(BaseModel):
@@ -115,21 +126,24 @@ def require_token(
     x_scaler_token: str | None = Header(default=None),
     settings: Settings = Depends(get_settings),
 ) -> None:
+    """401 unless the caller sends SCALER_TOKEN (no token configured = open, e.g. docker compose)."""
     if settings.token and not secrets.compare_digest(x_scaler_token or "", settings.token):
         raise HTTPException(status_code=401, detail="missing or invalid X-Scaler-Token")
 
 
 def _reject(deployment: str, action: str, status: int, detail: str) -> HTTPException:
+    """Count the rejected request and build its HTTP error (the caller raises it)."""
     SCALE_REQUESTS.labels(deployment, action, "rejected").inc()
     return HTTPException(status_code=status, detail=detail)
 
 
 def _check_allowed(deployment: str, action: str, settings: Settings) -> None:
+    """403 for a deployment outside SCALER_ALLOWED."""
     if deployment not in settings.allowed:
         raise _reject(deployment, action, 403, f"deployment {deployment!r} may not be changed")
 
 
-def _backend(action: str, deployment: str, method, *args):
+def _backend[T](action: str, deployment: str, method: Callable[..., T], *args: object) -> T:
     """Call the backend; a failure is counted, logged and returned as HTTP 502."""
     try:
         return method(deployment, *args)
@@ -143,8 +157,11 @@ def _count(deployment: str, action: str, changed: bool) -> None:
     SCALE_REQUESTS.labels(deployment, action, "changed" if changed else "unchanged").inc()
 
 
+# ------------------------------------------------------------------ routes
+
+
 @app.get("/health")
-def health() -> dict:
+def health() -> dict[str, str]:
     return {"status": "ok", "service": "scaler"}
 
 
@@ -154,6 +171,7 @@ def get_scale(
     settings: Settings = Depends(get_settings),
     backend: ScaleBackend = Depends(get_backend),
 ) -> dict:
+    """Replicas, zone and rollout state of an allowed deployment."""
     _check_allowed(deployment, "read", settings)
     return asdict(_backend("read", deployment, backend.get))
 
@@ -164,6 +182,7 @@ def scale(
     settings: Settings = Depends(get_settings),
     backend: ScaleBackend = Depends(get_backend),
 ) -> dict:
+    """Set the replica count; 422 above SCALER_MAX_REPLICAS."""
     _check_allowed(req.deployment, "scale", settings)
     if req.replicas > settings.max_replicas:
         raise _reject(req.deployment, "scale", 422, f"replicas must be between 0 and {settings.max_replicas}")
@@ -191,6 +210,7 @@ def move(
     settings: Settings = Depends(get_settings),
     backend: ScaleBackend = Depends(get_backend),
 ) -> dict:
+    """Pin the deployment to a zone from SCALER_ZONES; 409 while zones are off or a rollout runs."""
     _check_allowed(req.deployment, "move", settings)
     if not settings.zones:
         raise _reject(req.deployment, "move", 409, "zone switching is disabled (SCALER_ZONES is empty)")
@@ -205,8 +225,8 @@ def move(
         _backend("move", req.deployment, backend.set_zone, req.zone)
 
     _count(req.deployment, "move", changed)
-    for z in settings.zones:
-        ZONE.labels(req.deployment, z).set(1 if z == req.zone else 0)
+    for zone in settings.zones:
+        ZONE.labels(req.deployment, zone).set(1 if zone == req.zone else 0)
     log.info("move %s: %s -> %s (changed=%s, reason=%r)", req.deployment, before.zone, req.zone, changed, req.reason)
     return {"deployment": req.deployment, "previous_zone": before.zone, "zone": req.zone, "changed": changed}
 

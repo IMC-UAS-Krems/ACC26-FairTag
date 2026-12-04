@@ -1,7 +1,7 @@
 """Tests for the Carbon Controller, written BEFORE the code (tests first).
 
 Based on docs/carbon/carbon-design.md, ADR-001, ADR-017 and ADR-018, and on the
-interface of Lucía's placeholder (same endpoints, env vars and metric names).
+original interface (same endpoints, env vars and metric names).
 
 Electricity Maps and the Scaler are always faked with httpx.MockTransport:
 no real API calls, and the API key below is a dummy value.
@@ -276,7 +276,7 @@ def test_module_level_app_starts_from_env():
     assert TestClient(default_app).get("/health").status_code == 200
 
 
-def test_metrics_keep_placeholder_names_and_count_zone_switches():
+def test_metrics_keep_original_names_and_count_zone_switches():
     controller, _, _ = make_controller()
     client = client_for(controller)
     client.post("/carbon/simulate", json={"intensity": 210})
@@ -616,7 +616,7 @@ def test_settings_defaults():
     assert (s.green_below, s.red_above, s.confirmations) == (150.0, 300.0, 2)
     assert (s.poll_interval_s, s.zone_min_advantage, s.zone_cooldown_s) == (300, 50.0, 900)
     assert (s.initial_zone, s.zones, s.electricitymaps_api_key) == ("AT", (), "")
-    assert s.simulated_intensity == 200.0  # same default as the placeholder
+    assert s.simulated_intensity == 200.0  # same default as the original interface
 
 
 def test_settings_zones_and_prices_from_config():
