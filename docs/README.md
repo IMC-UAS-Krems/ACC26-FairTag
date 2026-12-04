@@ -268,8 +268,8 @@ PlantUML sources (`.puml`) are the reference; the PNGs are rendered from them (`
 | Use case diagram | [use_case_diagram.puml](diagrams/use%20case/use_case_diagram.puml) | [PNG](diagrams/use%20case/use_case_diagram.png) |
 | Deployment diagram | [deployment_diagram.puml](diagrams/deployment/deployment_diagram.puml) | [PNG](diagrams/deployment/deployment_diagram.png) |
 | Class: domain model (data and AI) | [domain_model.puml](diagrams/class/domain_model.puml) | [PNG](diagrams/class/domain_model.png) |
-| Sequence: analyse brand (UC1) | [sequence_diagram1.puml](diagrams/sequence/sequence_diagram1.puml) | [PNG](diagrams/sequence/sequence_diagram1.png) |
-| Sequence: process pending reports (UC2) | [sequence_diagram2.puml](diagrams/sequence/sequence_diagram2.puml) | [PNG](diagrams/sequence/sequence_diagram2.png) |
+| Sequence: analyse brand (UC1) | [seq_analyse_brand.puml](diagrams/sequence/seq_analyse_brand.puml) | [PNG](diagrams/sequence/seq_analyse_brand.png) |
+| Sequence: process pending reports (UC2) | [seq_process_pending_reports.puml](diagrams/sequence/seq_process_pending_reports.puml) | [PNG](diagrams/sequence/seq_process_pending_reports.png) |
 | Sequence: retrieve cached report | [sequence_retrieve_cached_report.puml](diagrams/sequence/sequence_retrieve_cached_report.puml) | [PNG](diagrams/sequence/sequence_retrieve_cached_report.png) |
 | Sequence: carbon reconfiguration | [seq_carbon_reconfiguration.puml](diagrams/sequence/seq_carbon_reconfiguration.puml) | [PNG](diagrams/sequence/seq_carbon_reconfiguration.png) |
 | Sequence: deploy new version | [sequence_deploy_new_version.puml](diagrams/sequence/sequence_deploy_new_version.puml) | [PNG](diagrams/sequence/sequence_deploy_new_version.png) |

@@ -1,4 +1,4 @@
-@startuml sequence_diagram2
+@startuml seq_process_pending_reports
 title Process pending reports (UC2)
 autonumber
 skinparam shadowing false

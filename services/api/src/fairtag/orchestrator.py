@@ -3,7 +3,7 @@
 It does not do the work itself: it calls the components that own each step,
 in the order of the sequence diagrams in docs/diagrams/sequence/.
 
-UC1 analyse_brand() (sequence_diagram1, "Analyse brand"):
+UC1 analyse_brand() (seq_analyse_brand, "Analyse brand"):
 
     1. cache       catalogue version -> stored audit of that version? return it (ADR-004, N5):
                    the complete one, else the newest pending or failed one, so a red grid
@@ -14,7 +14,7 @@ UC1 analyse_brand() (sequence_diagram1, "Analyse brand"):
     5. report      large: full report now -> COMPLETE
                    small: score only      -> REPORT_PENDING (the report CronJob makes it later)
 
-UC2 process_pending_reports() (sequence_diagram2, "Process pending reports"):
+UC2 process_pending_reports() (seq_process_pending_reports, "Process pending reports"):
 called by the report CronJob (fairtag.worker); 24 h rule from carbon-design.md, 20 min time budget.
 
 UC3 get_audit() / get_report() / list_audits() / brands(): read stored data only, never run an LLM.
