@@ -74,4 +74,4 @@ See [`adr/`](adr/): one file per decision, with context, options, trade-offs (in
 
 ## Diagrams
 
-See [`diagrams/`](diagrams/): use case diagram, component diagram and sequence diagrams (PlantUML source + PNG).
+See [`diagrams/`](diagrams/): C4 context and container diagrams, use case diagram, component diagrams, class diagram (domain model), deployment diagram and sequence diagrams (PlantUML source + PNG).
