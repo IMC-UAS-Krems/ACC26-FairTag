@@ -1,4 +1,4 @@
-@startuml sequence_diagram1
+@startuml seq_analyse_brand
 title Analyse brand (UC1)
 autonumber
 skinparam shadowing false
