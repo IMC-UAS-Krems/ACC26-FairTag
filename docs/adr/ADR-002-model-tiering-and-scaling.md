@@ -33,8 +33,8 @@ The orchestrator asks the Carbon Controller for the level (`GET /carbon/status`)
 - The analyst always gets a result, because the small model is always running.
 
 **Disadvantages**
-- The small model finds slightly fewer correct pairs.
-- Starting the large model again after RED takes a few minutes, because the model has to be loaded.
+- The small model finds fewer correct pairs, and much fewer on German product names: F1 0.97 on `fairline` (AMBER) but 0.32 on `modehaus` (RED, German names) in the SLO run of 02.12.2026.
+- Starting the large model again after RED takes time: about 10 s when the model is already on its volume (first manual run, 23.11.2026), a few minutes only the first time, when it is downloaded.
 - We have to run and test two models instead of one.
 
 **Sustainability**
