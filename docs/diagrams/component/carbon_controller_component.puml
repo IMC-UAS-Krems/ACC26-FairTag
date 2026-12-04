@@ -3,6 +3,7 @@ title Carbon Controller – Component diagram (inside view)
 
 skinparam componentStyle uml2
 skinparam shadowing false
+skinparam linetype polyline
 skinparam nodesep 50
 skinparam ranksep 60
 skinparam component {
@@ -57,10 +58,11 @@ I_SCALE -- SCALER
 I_K8S -- K8S
 
 ' ---------------------------------------------------------------- required (socket)
-ORCH --( I_POLICY : tier(), status()
+ORCH --( I_POLICY : status()
 CRON --( I_POLICY : status()
 FE --( I_POLICY : status()
 DEMO --( I_SIM : simulate()
+DEMO --( I_POLICY : tier()
 PROM --( I_METRICS : metrics()
 P_SIG --( I_SIGNAL
 P_SCALE --( I_SCALE : scale(), move()
