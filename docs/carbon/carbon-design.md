@@ -16,13 +16,7 @@ Depending on the value the system is in one of three levels:
 
 In GREEN the Report CronJob also works through the queue. It asks the Carbon Controller once per run (`GET /carbon/status`): GREEN means the queue may run and the large model is used. Brands that were already audited are always served from the database, in every level.
 
-Some extra rules:
-
-- The level only changes if we get the new value 2 times in a row (10 min). Otherwise the system would switch all the time when the value is around 150 or 300.
-- A simulated value (`POST /carbon/simulate`) for the zone llm-large is in now changes the level right away, so the demo does not have to wait. Real readings from Electricity Maps still need 2 in a row.
-- If we get no value at all (Electricity Maps down and no simulated value), we use AMBER. That way the system keeps running but uses less energy.
-- A report waits max. 24 hours in the queue. After that it is created with the small model, also in AMBER and RED. The orchestrator checks this when the Report CronJob starts it, because it knows how old each report is.
-- One run of the Report CronJob starts new reports for max. 20 minutes. The rest waits for the next run. This is also checked in the orchestrator.
+The level changes only after 2 readings in a row (values set by hand at once), no signal means AMBER, a queued report waits at most 24 h, and one CronJob run starts new reports for at most 20 minutes. The rules and why: [ADR-001](../adr/ADR-001-carbon-policy.md).
 
 Why 150 and 300? In Austria the average in 2025 was 169 gCO₂/kWh, the hourly values were between about 20 and 424, and the worst daily average was about 348 (Electricity Maps). So GREEN means "better than average" and RED means "really bad". All numbers can be changed in the config.
 
@@ -45,12 +39,7 @@ S2 and S3 are measured as p95 (95 of 100 requests). S3 is a first guess, we will
 
 ## 3. Measuring CO₂
 
-- CodeCarbon only runs in CI and measures the test runs. It cannot run inside our services, because it needs an older httpx than the API.
-- For every audit and report we estimate the energy and CO₂ ourselves: energy = power of the model × time, CO₂ = energy × carbon intensity at that moment. The power per model is a setting (rough laptop estimates: small 10 W, large 30 W).
-- The values go to Prometheus (`fairtag_energy_wh_total`, `fairtag_co2_grams_total`, `fairtag_co2_grams_per_run`) and every report also saves its own footprint, marked as "estimated".
-- For llm-large running idle (AMBER) and for the short time when two llm-large pods run during a zone switch, we also estimate the energy: power multiplied by time.
-- Measured values (CodeCarbon in CI) and estimated values are always shown separately.
-- Goal: over a simulated day, FairTag should produce at least 30 % less CO₂ than a version that always uses the large model in Austria and creates every report right away.
+CodeCarbon measures the CI test runs; inside the services we estimate every audit and report ourselves (energy = power of the model × time, CO₂ = energy × carbon intensity), marked as "estimated" and kept apart from the measured values. Goal: at least 30 % less CO₂ than always using the large model in Austria over a simulated day; the result is in the [SLO test report](slo-test-report.md) (T8).
 
 Decision: [ADR-019](../adr/ADR-019-carbon-measurement.md)
 
@@ -97,15 +86,7 @@ The Carbon Controller does not only change *when* and *with which model* somethi
 
 In minikube every extra node stands for one country (label `zone=AT`, `zone=NO`, `zone=PL` ...). The default setup has AT and NO, PL can be added. Every zone gets its own carbon value. We only use EU/EEA countries so the data stays under European law.
 
-Rules:
-
-- check every 5 min
-- the main criterion is the lowest CO₂, not the price (cheap electricity can still come from coal)
-- if two possible zones are less than 50 gCO₂/kWh apart, we take the cheaper one
-- we only switch if the other zone is at least 50 gCO₂/kWh better than the current one, because starting the model again also costs energy
-- the other zone has to be better 2 times in a row (10 min)
-- after a switch, the level comes from the new zone, but only once it is confirmed there (2 readings in a row at the same level); until then the level stays as it was (ADR-001, ADR-018)
-- max. one switch every 15 min
+The rules (lowest CO₂ first, price only as tie-breaker within 50 g, at least 50 g better, 2 checks in a row, at most one move per 15 min) and why: [ADR-018](../adr/ADR-018-zone-switch.md).
 
 To switch, the Zone Selector calls `POST /move` on the Scaler. The Scaler changes the node selector of llm-large. Kubernetes then starts the new pod in the other zone and only stops the old one when the new one is ready, so llm-large keeps answering. If llm-large is not ready, the orchestrator uses the small model. How the infrastructure does this is in ADR-016.
 

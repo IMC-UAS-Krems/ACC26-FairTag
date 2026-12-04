@@ -2,6 +2,7 @@
 ' C4 level 1: FairTag and the people and systems around it (owner: Jessica).
 !include <C4/C4_Context>
 skinparam shadowing false
+skinparam linetype ortho
 skinparam TitleFontStyle bold
 skinparam TitleFontSize 14
 ' Same look as the other diagrams in docs/diagrams: white boxes, dark grey lines, externals light grey.
@@ -55,14 +56,14 @@ Person(team, "FairTag team (DevOps)", "Deploys FairTag, watches the dashboards a
 System(fairtag, "FairTag", "Pairs women's and men's products of one brand, computes a pricing equity score from price and material, and writes a report. Runs heavy AI work only when the grid is clean.")
 
 System_Ext(em, "Electricity Maps", "Carbon intensity of the power grid per zone (gCO2/kWh). Simulated values if it does not answer.")
-System_Ext(gh, "GitHub", "Repository, pull requests, GitHub Actions (CI/CD on a self-hosted runner).")
+System_Ext(gh, "GitHub", "Repository, the team's pull requests and reviews, GitHub Actions (CI/CD on a self-hosted runner).")
 
 Rel(manager, fairtag, "Starts an audit, reads score and report", "HTTPS, browser")
 Rel(client, fairtag, "Starts audits, fetches results", "REST, X-API-Key")
 Rel(team, fairtag, "Watches system, AI and carbon dashboards", "Grafana")
 Rel(fairtag, em, "Reads carbon intensity every 5 min", "REST")
 Rel(gh, fairtag, "Tests, builds and deploys new versions (carbon gate: no deploy on RED)", "Helm")
-Rel(team, gh, "Pull requests, reviews")
+Rel_R(team, gh, "Pull requests, reviews")
 legend right
   <b>Notation (C4 level 1)</b>
   white box: part of FairTag, or a person who uses it

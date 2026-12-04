@@ -1,6 +1,6 @@
 # ADR-003: Central orchestrator with an energy policy
 
-- **Status:** Accepted (Checkpoint 1)
+- **Status:** Accepted
 - **Date:** 31.10.2026
 - **Implementation (01.12.2026):** Done in `services/api/src/fairtag/orchestrator.py`: UC1 `analyse_brand()` (cache → tier → matching → scoring → report now or queued, #14), UC2 `process_pending_reports()` for the report CronJob (#7) and UC3 `get_audit()` / `get_report()` / `list_audits()` / `brands()`, served by the routes in `api.py` (#16, ADR-022). `build_orchestrator()` in `worker.py` wires the real database, Carbon Controller, LLMs and report generator for both the API and the CronJob.
 
