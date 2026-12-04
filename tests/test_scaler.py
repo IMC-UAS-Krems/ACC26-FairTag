@@ -1,5 +1,10 @@
+"""Scaling hook (fairtag_scaler): routes, safety rules, settings, warm-up and the Kubernetes backend.
+
+The routes run against an in-memory backend that records every change; the
+Kubernetes backend runs against a small fake of the three AppsV1Api calls it uses.
+"""
+
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,9 +15,25 @@ from fairtag_scaler.app import Settings, app, get_backend, get_settings
 from fairtag_scaler.backends import BackendError, DryRunBackend, KubernetesBackend, ScaleStatus
 
 
+class RecordingBackend(DryRunBackend):
+    """DryRunBackend that remembers every change, so a test can check that none was made."""
+
+    def __init__(self) -> None:
+        super().__init__(initial_replicas=1, initial_zone="AT")
+        self.changes: list[tuple] = []
+
+    def set(self, deployment: str, replicas: int) -> None:
+        self.changes.append(("set", deployment, replicas))
+        super().set(deployment, replicas)
+
+    def set_zone(self, deployment: str, zone: str) -> None:
+        self.changes.append(("set_zone", deployment, zone))
+        super().set_zone(deployment, zone)
+
+
 @pytest.fixture
 def backend():
-    return DryRunBackend(initial_replicas=1, initial_zone="AT")
+    return RecordingBackend()
 
 
 @pytest.fixture
@@ -40,10 +61,9 @@ def test_scale_down_and_up(client):
 
 
 def test_scale_is_idempotent(client, backend):
-    backend.set = MagicMock(wraps=backend.set)
     r = client.post("/scale", json={"deployment": "llm-large", "replicas": 1}, headers=AUTH)
     assert r.json()["changed"] is False
-    backend.set.assert_not_called()  # no Kubernetes API call when nothing changes
+    assert backend.changes == []  # no Kubernetes API call when nothing changes
 
 
 @pytest.mark.parametrize("headers", [{}, {"X-Scaler-Token": "wrong"}])
@@ -86,9 +106,12 @@ def test_backend_failure_returns_502(client, backend):
     assert client.get("/scale/llm-large", headers=AUTH).status_code == 502
 
 
-def test_health_and_metrics(client):
-    client.post("/scale", json={"deployment": "llm-large", "replicas": 0}, headers=AUTH)
+def test_health_needs_no_token(client):
     assert client.get("/health").json()["status"] == "ok"
+
+
+def test_metrics_show_the_last_scale(client):
+    client.post("/scale", json={"deployment": "llm-large", "replicas": 0}, headers=AUTH)
     text = client.get("/metrics").text
     assert 'fairtag_scale_requests_total{action="scale",deployment="llm-large",result="changed"}' in text
     assert 'fairtag_scaler_desired_replicas{deployment="llm-large"} 0.0' in text
@@ -111,14 +134,16 @@ def test_move_to_other_zone_and_back(client):
 
 
 def test_move_is_idempotent(client, backend):
-    backend.set_zone = MagicMock(wraps=backend.set_zone)
     r = client.post("/move", json={"deployment": "llm-large", "zone": "AT"}, headers=AUTH)
     assert r.json()["changed"] is False
-    backend.set_zone.assert_not_called()
+    assert backend.changes == []
 
 
-def test_move_rejects_unknown_zone_and_deployment(client):
+def test_move_rejects_unknown_zone(client):
     assert client.post("/move", json={"deployment": "llm-large", "zone": "US"}, headers=AUTH).status_code == 422
+
+
+def test_move_rejects_deployment_outside_allow_list(client):
     assert client.post("/move", json={"deployment": "postgres", "zone": "NO"}, headers=AUTH).status_code == 403
 
 
@@ -204,6 +229,12 @@ def test_settings_from_env(monkeypatch):
     assert s.zone_label == "fairtag/zone"
 
 
+def test_unknown_backend_fails_at_startup(monkeypatch):
+    monkeypatch.setenv("SCALER_BACKEND", "kubernets")
+    with pytest.raises(ValueError, match="kubernets"):
+        Settings()
+
+
 def test_get_backend_selects_dry_run_or_kubernetes(monkeypatch):
     get_settings.cache_clear()
     get_backend.cache_clear()
@@ -230,7 +261,7 @@ def test_get_backend_selects_dry_run_or_kubernetes(monkeypatch):
         get_backend.cache_clear()
 
 
-# --- KubernetesBackend (Kubernetes API mocked) --------------------------------------
+# --- KubernetesBackend (fake Kubernetes API) ----------------------------------------
 
 
 def _deployment(replicas=1, generation=2, observed=2, updated=1, available=1, total=1, ready=None, selector=None):
@@ -247,59 +278,78 @@ def _deployment(replicas=1, generation=2, observed=2, updated=1, available=1, to
     )
 
 
+class FakeAppsApi:
+    """The three AppsV1Api calls KubernetesBackend uses: returns `deployment`, records patches, or raises `error`."""
+
+    def __init__(self, deployment: SimpleNamespace | None = None, error: Exception | None = None) -> None:
+        self.deployment = deployment or _deployment()
+        self.error = error
+        self.patches: list[tuple] = []
+
+    def read_namespaced_deployment(self, name: str, namespace: str) -> SimpleNamespace:
+        if self.error:
+            raise self.error
+        return self.deployment
+
+    def patch_namespaced_deployment_scale(self, name: str, namespace: str, body: dict) -> None:
+        self._patch("scale", name, namespace, body)
+
+    def patch_namespaced_deployment(self, name: str, namespace: str, body: dict) -> None:
+        self._patch("deployment", name, namespace, body)
+
+    def _patch(self, what: str, name: str, namespace: str, body: dict) -> None:
+        if self.error:
+            raise self.error
+        self.patches.append((what, name, namespace, body))
+
+
 def test_kubernetes_backend_get_and_set():
-    api = MagicMock()
-    api.read_namespaced_deployment.return_value = _deployment(ready=None, selector=None)
+    api = FakeAppsApi(_deployment(ready=None, selector=None))
     kb = KubernetesBackend("fairtag", apps_api=api)
     assert kb.get("llm-large") == ScaleStatus("llm-large", 1, 0, None, True)
     kb.set("llm-large", 0)
-    api.patch_namespaced_deployment_scale.assert_called_once_with("llm-large", "fairtag", {"spec": {"replicas": 0}})
+    assert api.patches == [("scale", "llm-large", "fairtag", {"spec": {"replicas": 0}})]
 
 
 def test_kubernetes_backend_reads_zone_and_rollout_state():
-    api = MagicMock()
+    api = FakeAppsApi(_deployment(ready=1, selector={"zone": "NO", "other": "x"}))
     kb = KubernetesBackend("fairtag", zone_label="zone", apps_api=api)
-
-    api.read_namespaced_deployment.return_value = _deployment(ready=1, selector={"zone": "NO", "other": "x"})
-    st = kb.get("llm-large")
-    assert st.zone == "NO"
-    assert st.rollout_complete is True
+    status = kb.get("llm-large")
+    assert status.zone == "NO"
+    assert status.rollout_complete is True
 
     # move in progress: new pod not available yet, old pod still there
-    api.read_namespaced_deployment.return_value = _deployment(updated=1, available=1, total=2, selector={"zone": "NO"})
+    api.deployment = _deployment(updated=1, available=1, total=2, selector={"zone": "NO"})
     assert kb.get("llm-large").rollout_complete is False
 
     # controller hasn't processed the newest spec yet
-    api.read_namespaced_deployment.return_value = _deployment(generation=3, observed=2)
+    api.deployment = _deployment(generation=3, observed=2)
     assert kb.get("llm-large").rollout_complete is False
 
     # scaled to 0: nothing to roll out
-    api.read_namespaced_deployment.return_value = _deployment(
-        replicas=0, updated=None, available=None, total=None, ready=None
-    )
+    api.deployment = _deployment(replicas=0, updated=None, available=None, total=None, ready=None)
     assert kb.get("llm-large").rollout_complete is True
 
 
 def test_kubernetes_backend_set_zone_patches_only_node_selector():
-    api = MagicMock()
+    api = FakeAppsApi()
     KubernetesBackend("fairtag", zone_label="zone", apps_api=api).set_zone("llm-large", "PL")
-    api.patch_namespaced_deployment.assert_called_once_with(
-        "llm-large", "fairtag", {"spec": {"template": {"spec": {"nodeSelector": {"zone": "PL"}}}}}
-    )
+    body = {"spec": {"template": {"spec": {"nodeSelector": {"zone": "PL"}}}}}
+    assert api.patches == [("deployment", "llm-large", "fairtag", body)]
 
 
-def test_kubernetes_backend_wraps_api_errors():
-    api = MagicMock()
-    api.read_namespaced_deployment.side_effect = ApiException(status=403, reason="Forbidden")
-    api.patch_namespaced_deployment_scale.side_effect = ApiException(status=404, reason="Not Found")
-    api.patch_namespaced_deployment.side_effect = ApiException(status=422, reason="Invalid")
-    kb = KubernetesBackend("fairtag", apps_api=api)
-    with pytest.raises(BackendError, match="403"):
-        kb.get("llm-large")
-    with pytest.raises(BackendError, match="404"):
-        kb.set("llm-large", 0)
-    with pytest.raises(BackendError, match="422"):
-        kb.set_zone("llm-large", "NO")
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda kb: kb.get("llm-large"), id="get"),
+        pytest.param(lambda kb: kb.set("llm-large", 0), id="set"),
+        pytest.param(lambda kb: kb.set_zone("llm-large", "NO"), id="set_zone"),
+    ],
+)
+def test_kubernetes_backend_wraps_api_errors(call):
+    kb = KubernetesBackend("fairtag", apps_api=FakeAppsApi(error=ApiException(status=403, reason="Forbidden")))
+    with pytest.raises(BackendError, match="403 Forbidden"):
+        call(kb)
 
 
 def test_kubernetes_backend_loads_in_cluster_config_or_falls_back(monkeypatch):

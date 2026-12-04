@@ -9,8 +9,8 @@ is the short version.
 
 ## Conventions
 
-- **Auth (N3):** every route except `/health` and `/metrics` needs the header
-  `X-API-Key`. Missing or unknown key → `401`.
+- **Auth (N3):** every route except `/health`, `/metrics` and FastAPI's
+  generated `/docs` and `/openapi.json` needs the header `X-API-Key`. Missing or unknown key → `401`.
 - **One brand per key.** Each key belongs to exactly one brand, so the brand
   always comes from the key, never from the request. For the demo there is one
   key per demo brand. Keys live in the Kubernetes Secret `fairtag-secrets`
@@ -61,10 +61,12 @@ catalogue. No display name is stored with a catalogue, so `name` is the brand id
 
 No request body: the brand comes from the key.
 
-- **`200`**: cache hit (the same catalogue version was already audited, ADR-004)
-  or GREEN grid. Audit JSON with `"status": "complete"`, the score in
-  `result.score` and the full `report`.
-- **`202`**: AMBER/RED grid. Audit JSON as in `sample_audit.json`
+- **`200`**: a complete audit, from the cache (the same catalogue version was
+  already audited, ADR-004) or newly made on a GREEN grid. Audit JSON with
+  `"status": "complete"`, the score in `result.score` and the full `report`.
+  A cached `failed` audit also answers `200` (score only, see below).
+- **`202`**: AMBER/RED grid, a GREEN audit whose report failed, or a cached
+  audit whose report is still pending. Audit JSON as in `sample_audit.json`
   (`"status": "report_pending"`, score and pairs in `result`) with
   `"report": null`. The frontend then polls `GET /audits/{id}/report`.
 - **`202` running**: an audit of the same catalogue is still being matched
@@ -101,6 +103,7 @@ used), without the full report.
 ## Metrics
 
 From the orchestrator metrics proposed in `data-ai-design.md`,
-`analyse_brand()` emits `fairtag_audits_total{tier, cache_hit}`.
+`analyse_brand()` emits `fairtag_audits_total{tier, cache_hit}`, and
+`fairtag_audits_in_progress` shows how many audits are matching right now.
 `fairtag_equity_score` is recorded by Irena's `save_audit()` (#12), so it is
 defined only once.

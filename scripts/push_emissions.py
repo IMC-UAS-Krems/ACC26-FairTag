@@ -22,6 +22,7 @@ import csv
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 GRAMS_PER_KG = 1000
@@ -72,7 +73,7 @@ def push(url: str, project: str, text: str, timeout: float = TIMEOUT_S) -> None:
         pass
 
 
-def main(argv: list[str] | None = None, send=push) -> int:
+def main(argv: list[str] | None = None, send: Callable[[str, str, str], None] = push) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("csv", type=Path, help="emissions.csv written by measure_emissions.py")
     p.add_argument("--url", required=True, help="Pushgateway base URL")

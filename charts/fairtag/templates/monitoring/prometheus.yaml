@@ -57,8 +57,9 @@ data:
         static_configs:
           - targets: ["localhost:9090"]
 
-      # Values pushed by batch jobs (CI's CodeCarbon footprint, pushgateway.yaml).
-      # honor_labels keeps the job label the pusher set (job="ci-tests").
+      # Values pushed by batch jobs (CI's CodeCarbon footprint, the report CronJob's
+      # counters; pushgateway.yaml). honor_labels keeps the job label the pusher set
+      # (job="ci-tests" or job="report-worker").
       - job_name: pushgateway
         honor_labels: true
         static_configs:

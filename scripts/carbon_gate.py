@@ -23,6 +23,8 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 
+TIMEOUT_S = 5.0  # a slow controller must not hold up the pipeline; no answer = AMBER
+# level -> (deploy, heavy jobs)
 DECISIONS = {
     "GREEN": (True, True),
     "AMBER": (True, False),
@@ -30,7 +32,7 @@ DECISIONS = {
 }
 
 
-def fetch_level(url: str, timeout: float = 5.0) -> tuple[str, str]:
+def fetch_level(url: str, timeout: float = TIMEOUT_S) -> tuple[str, str]:
     """Returns (level, source)."""
     try:
         with urllib.request.urlopen(f"{url.rstrip('/')}/carbon/status", timeout=timeout) as resp:

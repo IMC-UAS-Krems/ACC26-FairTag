@@ -1,6 +1,6 @@
 # CD: deploy a released version to the local minikube cluster with Helm.
-# Runs on the self-hosted runner (the laptop that runs minikube), as in the
-# course example 9-cicd. Carbon-aware: on a RED grid the deploy is deferred and
+# Runs on the self-hosted runner (the laptop that runs minikube).
+# Carbon-aware: on a RED grid the deploy is deferred and
 # the hourly scheduled run retries it.
 #
 # Runner requirements: docker, minikube (running), kubectl, helm, python3, curl.
@@ -169,7 +169,7 @@ jobs:
           echo "Grid level is **${{ needs.carbon-gate.outputs.level }}**. The hourly scheduled run retries; use 'Run workflow' with force for urgent fixes." >> "$GITHUB_STEP_SUMMARY"
 
   # Heavy job: only on a GREEN grid (or forced). Runs the AI evaluation suite
-  # (tests/ai_eval, Irena) against the deployed models: F1 per model tier, SLO S5.
+  # (tests/ai_eval) against the deployed models: F1 per model tier, SLO S5.
   ai-eval:
     name: AI evaluation (GREEN only)
     needs: [carbon-gate, deploy]
@@ -184,7 +184,8 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -q --only-binary=cryptography -r requirements-dev.txt
           # -o addopts= : clear the default "--ignore=tests/ai_eval" from pyproject.toml
-          # The suite reads the deployed API's base URL from FAIRTAG_API_URL.
+          # The suite calls the deployed Ollama services directly; it derives their URLs
+          # from FAIRTAG_API_URL, which scripts/with_proxy.sh sets.
           scripts/with_proxy.sh .venv/bin/pytest -o addopts= tests/ai_eval -v
       - name: Cleanup
         if: always()

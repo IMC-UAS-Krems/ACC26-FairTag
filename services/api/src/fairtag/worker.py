@@ -1,4 +1,5 @@
-"""Report worker: entrypoint for the Kubernetes CronJob (UC2 / F6), and the wiring (owner: Lucía).
+"""Report worker: entrypoint for the Kubernetes CronJob (UC2 / F6), and the wiring
+(owners: Jessica, CronJob run and metrics push; Lucía, build_orchestrator wiring).
 
 Same image as the API, different command: `python -m fairtag.worker`.
 It asks the Carbon Controller for the level once (GET /carbon/status), derives

@@ -14,7 +14,7 @@ participant "LLM small\n(Ollama)" as LLMSmall
 participant "Scoring\n(+ material weights config)" as Scoring
 participant "Report generator" as ReportGen
 
-Analyst -> API : POST /audits + API key (the key gives the brand)
+Analyst -> API : start audit + API key (the key gives the brand)
 activate API
 break missing or unknown API key
     API --> Analyst : 401 not authorised
@@ -25,7 +25,7 @@ activate Main
 Main -> DB : catalogue_version(brand_id)
 DB --> Main : version (stored at import)
 Main -> DB : find_latest(brand_id, version)
-DB --> Main : newest complete audit, else newest pending, else None
+DB --> Main : newest complete audit,\nelse newest pending or failed, else none
 
 alt cache hit (ADR-004)
     Main --> API : stored audit
@@ -34,8 +34,8 @@ else same catalogue is being matched right now (e.g. a click after a timeout)
     Main --> API : AuditRunning
     API --> Analyst : 202 "running", Retry-After: 30 (no second matching)
 else cache miss
-    Main -> Carbon : GET /carbon/status
-    Carbon --> Main : tier (large / small) + carbon intensity
+    Main -> Carbon : signal()
+    Carbon --> Main : tier (GREEN: large, else small)\n+ carbon intensity
     Main -> DB : load_products(brand_id)
     DB --> Main : products
 
@@ -46,10 +46,10 @@ else cache miss
       Prices and materials are not sent to the LLM.
     end note
     alt tier large
-        Matcher -> LLMLarge : POST /api/chat (JSON answer)
+        Matcher -> LLMLarge : judge candidate pairs (JSON answer)
         LLMLarge --> Matcher : pairs
     else tier small, or large switched off (RED)
-        Matcher -> LLMSmall : POST /api/chat (JSON answer)
+        Matcher -> LLMSmall : judge candidate pairs (JSON answer)
         LLMSmall --> Matcher : pairs
     end
     Matcher --> Main : MatchResult (pairs, model used, steps)

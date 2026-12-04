@@ -8,7 +8,7 @@ Fashion brands often sell near-identical basics (T-shirts, jeans, hoodies) in wo
 
 It is also designed to be **energy-aware**: when the electricity grid is carbon-intensive, FairTag switches to a smaller LLM, returns only the score, and defers the heavy report until the grid is greener.
 
-> Tested on real product data collected by hand from shop websites (Uniqlo, Bershka), plus synthetic catalogues generated from it (ADR-023). H&M was collected too (Lucía), but is not loaded: for 24 of its 35 products the shop gives no full material composition, so they cannot be scored fairly.
+> Tested on real product data collected by hand from shop websites (Uniqlo, Bershka), plus synthetic catalogues generated from it (ADR-023). 
 
 ---
 
@@ -63,7 +63,7 @@ The LLM **never calculates a number**: it finds the women's/men's pairs and, in 
                               └────────────────────┘
         Electricity Maps API / simulator ──► Carbon Controller
         Prometheus (scrapes /metrics) ──► Grafana (dashboards, alerts)
-        CI (CodeCarbon) ──► Pushgateway ──► Prometheus
+        CI (CodeCarbon), Report CronJob ──► Pushgateway ──► Prometheus
 ```
 
 UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs: [Architecture](architecture.md). Every requirement and SLO traced to its ADR, code and test: [Traceability](traceability.md).
@@ -82,7 +82,7 @@ UML diagrams: see [Diagrams](#diagrams). Full specification, use cases and ADRs:
 | **Report CronJob** | Picks up PENDING reports and processes them when the Carbon Controller allows it | Jessica (script), Lucía (manifest) |
 | **PostgreSQL** | Catalogues, audit results, report queue; persistent volume, so no data is lost on restart (N4) | Irena (schema), Lucía (deployment) |
 | **Ollama** `llm-small` / `llm-large` | `qwen2.5:0.5b` / `llama3.2:3b` (configurable); models cached on a volume | Lucía (deployment) |
-| **Prometheus / Grafana** | System, AI and carbon metrics, alert rules, dashboards provisioned from JSON; a Pushgateway receives the CodeCarbon footprint of every CI run | Lucía (+ panels from everyone) |
+| **Prometheus / Grafana** | System, AI and carbon metrics, alert rules, dashboards provisioned from JSON; a Pushgateway receives the CodeCarbon footprint of every CI run and the report CronJob's counters | Lucía (+ panels from everyone) |
 
 ### Carbon-aware policy
 
@@ -119,64 +119,32 @@ Report CronJob settings (environment variables; defaults in [`config.py`](../ser
 4. **Revisit past audits.** They load instantly from the cache.
 
 ### For API clients
-| Endpoint | Purpose |
-|---|---|
-| `GET /brands` | The key's brand and its catalogue (product count, version) |
-| `POST /audits` | Audit the brand's catalogue: `200` with the full report, or `202` with the score while the report waits for a greener grid |
-| `GET /audits` | The brand's past audits, newest first |
-| `GET /audits/{id}` | Fetch score and status (`complete` / `report_pending` / `failed`) |
-| `GET /audits/{id}/report` | Fetch the full report (`200`), or how long it has been waiting (`202`), or `409` if it failed 3 times; never generated on request |
-| `GET /health` | Liveness/readiness; also returns the deployed version |
-| `GET /metrics` | Prometheus metrics |
-
-The `/audits` routes need the header `X-API-Key`; the key decides the brand (ADR-022). Details and errors: [api-spec.md](api/api-spec.md).
+The frontend and other brand systems use the same REST API: list the brand's catalogue, start an audit, list past audits, read an audit and its full report. Every audit route needs the header `X-API-Key`, and the key decides the brand (ADR-022). Routes, status codes and errors: [api-spec.md](api/api-spec.md); the generated OpenAPI docs are at `/docs`.
 
 ### Operations (DevOps)
-- **Containerised** with Docker (one image per service in `services/`) and deployed to **Kubernetes (minikube)** with the Helm chart [`charts/fairtag`](../charts/fairtag).
-- **CI/CD with GitHub Actions on a self-hosted runner** (our own machine, as in the course example `9-cicd`, ADR-009). If the runner is off, the repository variable `RUNNER=ubuntu-latest` moves CI, PR title and release to GitHub's machines; CD always runs locally.
-  - **CI** ([`ci.yaml`](../.github/workflows/ci.yaml)) runs on every pull request. It checks lint, all tests with a **≥ 90 % coverage gate**, the Helm chart, the alert rules and the Docker builds. [`scripts/ci_local.sh`](../scripts/ci_local.sh) runs the same checks without GitHub.
-  - **PR title** ([`pr-title.yaml`](../.github/workflows/pr-title.yaml)) checks that the pull request title follows Conventional Commits, and re-runs when the title is edited. Commits inside a PR can have any name. Branch protection on `main` requires 1 approval from a teammate and both checks, "CI passed" and "PR title".
-  - **Release** ([`release.yaml`](../.github/workflows/release.yaml)) runs on merge to `main` (squash merge only). The version comes from the PR title that became the commit on `main` (`fix` → patch, `feat` → minor, breaking → major), and the workflow creates a tag and a GitHub Release.
-  - **CD** ([`cd.yaml`](../.github/workflows/cd.yaml)) runs on the self-hosted runner on the minikube laptop. It builds the images with the version tag, runs `helm upgrade --atomic`, then a smoke test with automatic rollback. It reaches the services through `kubectl proxy` ([`scripts/with_proxy.sh`](../scripts/with_proxy.sh)), so it works on macOS too.
-  - **Carbon-aware CD:** on a RED grid the deploy is deferred and retried hourly. Heavy jobs (AI evaluation) only run on GREEN. A deploy only changes the version: `--reset-then-reuse-values` keeps the values the cluster was installed with (zone mode, check interval).
-  - **CodeCarbon in CI:** every CI test run is measured with CodeCarbon and pushed to Grafana (system-health dashboard, row "CI pipeline footprint"). All 641 tests on the demo laptop: about 27 s, 0.22 Wh, **0.024 g CO₂e** (03.12.2026, CodeCarbon's estimate from the CPU's TDP, Austrian grid). These are measured values; the per-audit values below are our own estimate (ADR-019).
-- **Dynamic behaviour:** when the level turns RED, the Carbon Controller calls the scaler, which scales `llm-large` to 0 replicas; requests use `llm-small`. The model stays cached on its volume, so switching back on does not re-download it. The DB stays on a persistent volume and does **not** move.
-- **Zone switch** (multi-node minikube, `zones.enabled=true`, ADR-016): every extra node stands for one country (`zone=AT`, `zone=NO`, ...). When another zone is clearly greener, the Carbon Controller calls `POST /move` and the scaler sets `llm-large`'s nodeSelector to that zone. With a rolling update, the old pod keeps serving until the new one is Ready. Each zone node keeps its own model cache, so moving back to a zone doesn't download the model again. Everything else stays on the core node.
-- **Availability during switches:** rolling updates with readiness probes and `maxUnavailable: 0` keep the API up during redeployments, and `llm-small` keeps serving while `llm-large` is off. First manual run (23.11.2026, single node, MacBook Intel): after RED the API kept answering; after GREEN `llm-large` was Ready again in about 10 s (model from the cache). Zone mode on Kubernetes (02.12.2026, three-node minikube, recorded): RED switched `llm-large` off, GREEN on again, then it moved from the AT node to the NO node with the old pod still running until the new one was ready; API availability 100 % (ADR-016). SLO run 02.12.2026 (docker compose, scaler dry-run): 100 % of 111 requests succeeded during the level and zone switches (T6b), 100 % of 266 over the whole run (T4), see the [SLO test report](carbon/slo-test-report.md).
-- **Security:** no secrets in the repo (passwords and tokens are Kubernetes Secrets), non-root containers, and only the scaler gets Kubernetes API rights, limited to `llm-large` (N3).
+- **Containers on Kubernetes:** one Docker image per service in `services/`, deployed to minikube with the Helm chart [`charts/fairtag`](../charts/fairtag) (ADR-007).
+- **CI/CD with GitHub Actions on a self-hosted runner** (ADR-009): [`ci.yaml`](../.github/workflows/ci.yaml) checks every pull request (lint, tests with a ≥ 90 % coverage gate, Helm chart, alert rules, Docker builds); [`release.yaml`](../.github/workflows/release.yaml) computes the version from the PR title and creates a GitHub Release; [`cd.yaml`](../.github/workflows/cd.yaml) deploys it with `helm upgrade --atomic`, a smoke test and automatic rollback.
+- **Carbon-aware CD** (ADR-012): no deploy on a RED grid (retried hourly), and the AI evaluation only on GREEN. Every CI test run is measured with CodeCarbon and shown in Grafana (ADR-019).
+- **Carbon-aware redeployment:** on RED the scaler switches `llm-large` off and `llm-small` keeps serving (ADR-002, ADR-008); in zone mode `llm-large` moves to the greenest zone with a rolling update (ADR-016). Availability during these switches: [SLO test report](carbon/slo-test-report.md).
+- **Security** (N3): no secrets in the repo (Kubernetes Secrets), non-root containers for our own services, and only the scaler may change Kubernetes objects (ADR-008).
 
 ### Observability
-Prometheus scrapes every pod annotated with `prometheus.io/scrape`. Grafana loads all dashboards from [`charts/fairtag/dashboards/`](../charts/fairtag/dashboards).
+Prometheus scrapes every pod annotated with `prometheus.io/scrape`, and Grafana loads all dashboards from [`charts/fairtag/dashboards/`](../charts/fairtag/dashboards). Alert rules and metric names: ADR-013.
 - **System** (`system-health.json`): services up/down, firing alerts, request rate, latency p50/p95, 5xx ratio, `llm-large` replicas vs. carbon level, scale requests, report queue, **CO₂ of every CI run (CodeCarbon, measured)**
 - **AI** (`ai.json`): matching duration p95 per model tier, pairs found, match confidence, fallbacks, cache-hit ratio, score distribution
 - **Carbon** (`carbon.json`): carbon level and intensity per zone, `llm-large` zone and replicas, zone switches, report queue, **estimated gCO₂e per audit and report** (power × time × intensity, ADR-019)
 
 ### Reliability tests (N2, N4, N8)
-- **N8, availability during a switch:** 100 % of 111 requests during the level and zone switches and 100 % of 266 over the whole SLO run (02.12.2026, [SLO test report](carbon/slo-test-report.md), T4/T6b); zone move on the three-node minikube with availability 100 % (above).
-- **N2, catalogue size:** `python -m fairtag.synthetic /tmp/load --pairs 4651` writes 10,000 products in under a second. Reading them, the matching steps without the LLM and the scoring take about 32 s on a laptop CPU; the matching needs 296 LLM calls, about 50 min with `llm-small` on a laptop CPU (about 10 s per call). So 10,000 products work, but not within S3 on a laptop: the LLM pods, not the 1–3 API replicas, are the limit (ADR-007). Load test for the read routes: [`tests/load/locustfile.py`](../tests/load/locustfile.py).
+- **N8, availability during a switch:** see the [SLO test report](carbon/slo-test-report.md) (T4, T6b) and ADR-016.
+- **N2, catalogue size:** 10,000 products work, but the LLM matching takes far longer than S3 on a laptop CPU (measurement in ADR-007). Load test for the read routes: [`tests/load/locustfile.py`](../tests/load/locustfile.py).
 - **N4, no data lost on restart:** count the rows, restart the database, count again:
   ```bash
   q() { kubectl exec -n fairtag postgres-0 -- psql -U fairtag -d fairtag -tAc "SELECT (SELECT count(*) FROM products), (SELECT count(*) FROM audits)"; }
   q; kubectl delete pod -n fairtag postgres-0; kubectl wait -n fairtag --for=condition=Ready pod/postgres-0 --timeout=120s; q
   ```
-  The database is a StatefulSet with a persistent volume (ADR-007); while `postgres-0` restarts the API answers `503`, not `500`. Result on the demo cluster (03.12.2026): 211 products and 0 audits before and after deleting `postgres-0`, so nothing was lost.
+  Result on the demo cluster (03.12.2026): 211 products and 0 audits before and after deleting `postgres-0`, so nothing was lost. While the database restarts, the API answers `503`, not `500`.
 
-**Alert rules** ([`alert-rules.yml`](../charts/fairtag/files/prometheus/alert-rules.yml)): HighApiLatency (p95 of the read routes > 2 s for 5 min, S2), HighApiErrorRate (> 5 % 5xx), ReportQueueGrowing, PendingReportTooOld (> 24 h), ServiceDown, ScalerErrors.
-
----
-
-## Non-functional targets (SLOs)
-
-| Goal | Target |
-|---|---|
-| Reproducibility | 100% identical scores on repeated runs (N1) |
-| Scalability | Catalogues up to 10,000 products; API/analysis 1–3 replicas (N2) |
-| Dependability | 0 lost catalogues after restarts (N4) |
-| Availability | API ≥ 99 % at every carbon level (S1); saved reports p95 < 2 s (S2); new score p95 < 2 min (S3) |
-| Full report | < 5 min on GREEN; ≤ 24 h on AMBER/RED (S4) |
-| Matching quality | F1 ≥ 0.95 with the large model, ≥ 0.90 with the small model (S5) |
-| Reconfiguration | ≤ 15 min after a level change (10 min hysteresis + 5 min scaling) (S6) |
-| Energy | CO₂ measured per audit; non-urgent work deferred above the threshold; ≥ 30 % less CO₂ than an always-large baseline over a simulated day |
+The targets (N1–N8, SLOs S1–S6) and how each one is checked: [Architecture](architecture.md) and [Traceability](traceability.md).
 
 ---
 
@@ -260,7 +228,7 @@ scripts/ci_local.sh                                   # all CI checks locally (l
 scripts/ci_local.sh "feat(api): add audit endpoint"   # ... plus the PR title check
 ```
 Or just the Python part: `pip install --only-binary=cryptography -r requirements-dev.txt`, then `ruff check . && ruff format --check . && pytest --cov`.
-**PR titles** follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat: ...`, `fix: ...`, `docs: ...`), because the release version is computed from them; you can fix a title on GitHub and the check re-runs. Commits inside a PR can be named freely. Every PR needs **1 approval from a teammate** and the checks "CI passed" and "PR title". Merge with **"Squash and merge"** (the only option), so the title becomes the commit on `main`.
+**PR titles** follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat: ...`, `fix: ...`, `docs: ...`), because the release version is computed from them; you can fix a title on GitHub and the check re-runs. Commits inside a PR can be named freely. Every PR needs **1 approval from a teammate**, a code owner review and the checks "CI passed" and "PR title". Merge with **"Squash and merge"** (the only option), so the title becomes the commit on `main`.
 
 ---
 

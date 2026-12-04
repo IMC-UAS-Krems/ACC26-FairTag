@@ -9,8 +9,9 @@ participant "Main Orchestrator" as Main
 participant "Report Generator" as ReportGen
 participant "LLM\n(large on GREEN, else small)" as LLM
 database "FairTag DB\n(PostgreSQL)" as Store
+participant "Pushgateway" as Push
 
-Worker -> Carbon : GET /carbon/status
+Worker -> Carbon : get carbon status
 Carbon --> Worker : level (GREEN / AMBER / RED) + intensity
 note right of Carbon
   Controller unreachable:
@@ -57,6 +58,13 @@ end
 
 Main --> Worker : number of completed reports
 deactivate Main
+
+Worker -> Push : push report counters\n(energy, CO2, failures, comment fallbacks)
+note right of Push
+  The CronJob pod ends before Prometheus
+  can scrape it. A failed push only logs
+  a warning: the reports are saved anyway.
+end note
 
 note over Main, Store
   Matching and scoring are not repeated:

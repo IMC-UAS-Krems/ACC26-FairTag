@@ -6,24 +6,25 @@ skinparam shadowing false
 actor Developer
 actor "Teammate\n(reviewer)" as Reviewer
 participant "GitHub" as GitHub
-participant "PR title check\n(self-hosted runner)" as Title
+participant "PR title check\n(self-hosted runner)" as PRTitle
 participant "CI\n(self-hosted runner)" as CI
 participant "Release job\n(self-hosted runner)" as Release
 participant "CD\n(self-hosted runner)" as CD
 participant "Carbon Controller" as Carbon
-participant "Docker\n(minikube daemon)" as Docker
+participant "Image build\n(inside minikube)" as Docker
 participant "Helm" as Helm
 participant "Kubernetes" as K8s
 participant "fairtag-api\n(new pods)" as NewPod
+participant "llm-small / llm-large\n(Ollama)" as LLMs
 participant "Pushgateway\n+ Prometheus" as Push
 
 Developer -> GitHub : open pull request\n(title: fix: / feat: / feat!: ...)
 par checks run in parallel
-    GitHub -> Title : trigger on pull_request\n(also on title edits)
-    Title -> Title : check Conventional Commits format
-    Title --> GitHub : status "PR title"
+    GitHub -> PRTitle : trigger on pull request\n(also on title edits)
+    PRTitle -> PRTitle : check Conventional Commits format
+    PRTitle --> GitHub : status "PR title"
 else
-    GitHub -> CI : trigger on pull_request
+    GitHub -> CI : trigger on pull request
     CI -> CI : ruff lint
     CI -> CI : pytest (all services) + coverage,\nmeasured with CodeCarbon
     CI -> Push : CI footprint (g CO2e, Wh, s)\n(via kubectl proxy, never fails CI)
@@ -34,8 +35,8 @@ end
 Reviewer -> GitHub : review pull request\n(approve or request changes)
 
 alt not approved, or a check fails\n(coverage < 90 %, bad PR title, ...)
-    GitHub --> Developer : merge blocked\n(branch protection: approval and checks)
-else approved by 1 teammate and all checks pass
+    GitHub --> Developer : merge blocked\n(branch protection: approval,\ncode owner review and checks)
+else approved by 1 teammate (code owner review)\nand all checks pass
     Developer -> GitHub : "Squash and merge" (PR title = one commit on main)
     GitHub -> Release : trigger on push to main
     Release -> Release : analyse commits since last tag\nfix -> patch, feat -> minor, breaking -> major
@@ -47,7 +48,7 @@ else approved by 1 teammate and all checks pass
         GitHub --> Release : release created
         Release -> CD : start deploy job (version X.Y.Z)
 
-        CD -> Carbon : CarbonPolicy: carbon level?\n(via kubectl proxy)
+        CD -> Carbon : carbon gate: current level?\n(via kubectl proxy)
         Carbon --> CD : level (GREEN / AMBER / RED)
         note right of Carbon
           Controller unreachable: AMBER
@@ -57,9 +58,9 @@ else approved by 1 teammate and all checks pass
         alt level RED and not forced
             CD --> GitHub : deploy deferred (hourly retry)
         else GREEN / AMBER, or forced
-            CD -> Docker : docker build fairtag-api / -carbon / -scaler / -frontend :X.Y.Z
+            CD -> Docker : build images api / carbon / scaler / frontend,\ntag X.Y.Z
             Docker --> CD : images available inside minikube
-            CD -> Helm : helm upgrade --install --atomic\n--reset-then-reuse-values --set image.tag=X.Y.Z\n(installed setup, e.g. zone mode, is kept)
+            CD -> Helm : helm upgrade, atomic, image tag X.Y.Z\n(keeps the installed values, e.g. zone mode)
             Helm -> K8s : apply manifests (revision N+1)
             K8s -> NewPod : start pod with image X.Y.Z (maxSurge 1)
             loop until Ready
@@ -70,7 +71,7 @@ else approved by 1 teammate and all checks pass
             K8s --> Helm : all resources Ready
             note right of Helm
               Not Ready within the timeout:
-              --atomic rolls back to revision N.
+              the atomic upgrade rolls back to revision N.
             end note
             Helm --> CD : release N+1 deployed
 
@@ -85,8 +86,9 @@ else approved by 1 teammate and all checks pass
             else smoke test OK
                 CD --> GitHub : deploy SUCCEEDED (vX.Y.Z running)
                 opt level GREEN or forced (heavy job)
-                    CD -> NewPod : AI evaluation (tests/ai_eval):\nF1 of the deployed models (SLO S5)
-                    NewPod --> CD : F1 per model tier
+                    CD -> LLMs : AI evaluation (tests/ai_eval):\nmatch the labelled catalogues
+                    LLMs --> CD : pairs
+                    CD -> CD : F1 per model tier (SLO S5)
                 end
             end
         end

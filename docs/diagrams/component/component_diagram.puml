@@ -2,11 +2,10 @@
 title FairTag – Component diagram (static view)
 
 skinparam componentStyle uml2
-left to right direction
 skinparam shadowing false
 skinparam packageStyle rectangle
-skinparam nodesep 50
-skinparam ranksep 60
+skinparam nodesep 45
+skinparam ranksep 55
 skinparam component {
   BackgroundColor White
   BorderColor #333333
@@ -16,137 +15,111 @@ skinparam interface {
   BackgroundColor White
   BorderColor #333333
 }
+skinparam package {
+  BorderColor #888888
+}
 
-' ---------------------------------------------------------------- components
+' ---------------------------------------------------------------- components and interfaces
 component "Web Frontend" as FE
+interface "AuditService" as I_AUDIT
 
 package "Audit subsystem" {
   component "FairTag API" as API
-  component "Main Orchestrator" as ORCH
   component "Report Worker" as WORKER
-  component "Catalogue Ingestion" as INGEST
+  interface "AuditOrchestration" as I_ORCH
+  interface "ReportQueueProcessing" as I_QUEUE
+  component "Main Orchestrator" as ORCH
+  interface "Matcher" as I_MATCH
+  interface "Scoring" as I_SCORE
+  interface "ReportGeneration" as I_RGEN
+  interface "CatalogueStore" as I_CAT
+  interface "ReportStore" as I_REP
   component "Matching Agent" as MATCH
   component "Score Calculator" as SCORE
-  component "Material Weights" as WEIGHTS
   component "Report Generator" as RGEN
-  component "Audit Data Store" as STORE
+  component "Catalogue Ingestion" as INGEST
+  component "Audit Data Store\n(one PostgreSQL database)" as STORE
+  interface "MaterialWeights" as I_WEIGHTS
+  component "Material Weights" as WEIGHTS
 }
 
-package "Carbon-aware control" {
-  component "Carbon Controller" as CC
-  component "Scaler" as SCALER
-}
-
+interface "Inference" as I_INF
 package "Language models" {
   component "Small LLM" as LLM_S
   component "Large LLM" as LLM_L
 }
 
+interface "CarbonPolicy" as I_POLICY
+package "Carbon-aware control" {
+  component "Carbon Controller" as CC
+  interface "ModelScaling" as I_SCALE
+  component "Scaler\n(only one that changes the Large LLM)" as SCALER
+}
+interface "CarbonSignal" as I_SIGNAL
+component "Electricity Maps API" as CIS <<external>>
+interface "ClusterControl" as I_K8S
+component "Kubernetes Control Plane" as K8S <<external>>
+
+component "CI Pipeline" as CI <<external>>
+interface "Metrics" as I_METRICS
+interface "MetricsPush" as I_PUSH
 package "Observability" {
   component "Prometheus" as PROM
+  interface "MetricsQuery" as I_QUERY
   component "Grafana" as GRAF
   component "Pushgateway" as PUSH
 }
 
-component "Electricity Maps API" as CIS <<external>>
-component "Kubernetes Control Plane" as K8S <<external>>
-component "CI Pipeline" as CI <<external>>
+' ---------------------------------------------------------------- audit path (top to bottom)
+FE -down-( I_AUDIT
+I_AUDIT -down- API
+API -down-( I_ORCH
+I_ORCH -down- ORCH
+WORKER -down-( I_QUEUE
+I_QUEUE -down- ORCH
 
-' ---------------------------------------------------------------- interfaces
-interface "AuditService" as I_AUDIT
-interface "AuditOrchestration" as I_ORCH
-interface "ReportQueueProcessing" as I_QUEUE
-interface "Matcher" as I_MATCH
-interface "Scoring" as I_SCORE
-interface "MaterialWeights" as I_WEIGHTS
-interface "ReportGeneration" as I_RGEN
-interface "CatalogueStore" as I_CAT
-interface "ReportStore" as I_REP
-interface "CarbonPolicy" as I_POLICY
-interface "ModelScaling" as I_SCALE
-interface "Inference" as I_INF_S
-interface "Inference" as I_INF_L
-interface "CarbonSignal" as I_SIGNAL
-interface "ClusterControl" as I_K8S
-interface "Metrics" as I_METRICS
-interface "MetricsQuery" as I_QUERY
-interface "MetricsPush" as I_PUSH
+ORCH -down-( I_MATCH
+I_MATCH -down- MATCH
+ORCH -down-( I_SCORE
+I_SCORE -down- SCORE
+ORCH -down-( I_RGEN
+I_RGEN -down- RGEN
+ORCH -down-( I_REP
+ORCH -down-( I_CAT
+INGEST -down-( I_CAT
+I_CAT -down- STORE
+I_REP -down- STORE
 
-' ---------------------------------------------------------------- provided (lollipop)
-API - I_AUDIT
-ORCH - I_ORCH
-ORCH - I_QUEUE
-MATCH - I_MATCH
-SCORE - I_SCORE
-WEIGHTS - I_WEIGHTS
-RGEN - I_RGEN
-STORE - I_CAT
-STORE - I_REP
-CC - I_POLICY
-SCALER - I_SCALE
-LLM_S - I_INF_S
-LLM_L - I_INF_L
-CIS - I_SIGNAL
-K8S - I_K8S
-PROM - I_QUERY
-API - I_METRICS
-CC - I_METRICS
-SCALER - I_METRICS
-PUSH - I_METRICS
-PUSH - I_PUSH
+SCORE -down-( I_WEIGHTS
+I_WEIGHTS -down- WEIGHTS
+MATCH -down-( I_INF
+RGEN -down-( I_INF
+I_INF -down- LLM_S
+I_INF -down- LLM_L
 
-' ---------------------------------------------------------------- required (socket)
-FE --( I_AUDIT
-FE --( I_POLICY
-INGEST --( I_CAT
-API --( I_ORCH
-WORKER --( I_QUEUE
-WORKER --( I_POLICY
-ORCH --( I_POLICY
-ORCH --( I_CAT
-ORCH --( I_REP
-ORCH --( I_MATCH
-ORCH --( I_SCORE
-ORCH --( I_RGEN
-SCORE --( I_WEIGHTS
-MATCH --( I_INF_L
-MATCH --( I_INF_S
-RGEN --( I_INF_L
-RGEN --( I_INF_S
-CI --( I_PUSH
-CC --( I_SIGNAL
-CC --( I_SCALE
-SCALER --( I_K8S
-PROM --( I_METRICS
-GRAF --( I_QUERY
+' ---------------------------------------------------------------- carbon-aware control (right)
+ORCH -left-( I_POLICY
+WORKER -left-( I_POLICY
+FE -down-( I_POLICY
+I_POLICY -left- CC
+CC -up-( I_SIGNAL
+I_SIGNAL -up- CIS
+CC -down-( I_SCALE
+I_SCALE -down- SCALER
+SCALER -down-( I_K8S
+I_K8S -down- K8S
 
-' ---------------------------------------------------------------- notes
-note bottom of STORE
-  One PostgreSQL database for catalogues,
-  audits and reports (fairtag.storage),
-  running in the cluster (ADR-024).
-end note
-
-note bottom of CC
-  Parts: Signal Provider, Policy Engine,
-  Zone Selector (see carbon_controller_component).
-end note
-
-note bottom of RGEN
-  Writes one short comment per chart with the
-  same model tier as the matching (ADR-021);
-  no model answers -> fixed fallback text.
-end note
-
-note bottom of INGEST
-  Loads a brand's catalogue (its own format,
-  format.yaml) into the database (F1, ADR-023).
-end note
-
-note bottom of SCALER
-  The only component allowed to change the
-  Large LLM: scale it on/off, move it to a zone.
-end note
+' ---------------------------------------------------------------- observability (bottom)
+API -down- I_METRICS
+CC -down- I_METRICS
+SCALER -down- I_METRICS
+PUSH -up- I_METRICS
+PROM -up-( I_METRICS
+GRAF -left-( I_QUERY
+I_QUERY -left- PROM
+CI -down-( I_PUSH
+WORKER -down-( I_PUSH
+I_PUSH -down- PUSH
 
 legend right
   **Notation (UML 2)**

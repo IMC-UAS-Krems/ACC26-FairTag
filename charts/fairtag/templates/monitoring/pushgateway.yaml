@@ -2,9 +2,12 @@
 {{- $g := .Values.monitoring.pushgateway }}
 # Pushgateway (ADR-013, ADR-019): batch jobs end before Prometheus can scrape
 # them, so they push their last values here. Used by CI for the CodeCarbon
-# footprint of each test run (scripts/push_emissions.py). Prometheus scrapes it
+# footprint of each test run (scripts/push_emissions.py, job "ci-tests") and by
+# the report CronJob for its report counters (fairtag.worker, job "report-worker").
+# Prometheus scrapes it
 # in its own job with honor_labels, so the pushed job label is kept.
-# Only inside the cluster (ClusterIP); CI reaches it through kubectl proxy.
+# Only inside the cluster (ClusterIP); CI reaches it through kubectl proxy,
+# the CronJob through the Service.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
