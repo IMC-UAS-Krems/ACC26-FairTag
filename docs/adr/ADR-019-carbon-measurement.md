@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 25.11.2026
-- **Implementation (02.12.2026):** Done: `fairtag/energy.py` (#20), wired into the report CronJob (#20) and into `analyse_brand()` (#22), shown in the carbon dashboard.
+- **Implementation (02.12.2026):** Done: `fairtag/energy.py` (#20), wired into the report CronJob (#20) and into `analyse_brand()` (#22), shown in the carbon dashboard; the CronJob pushes its counters to the Pushgateway (#37).
 
 ## Context
 
@@ -33,7 +33,7 @@ We use option 5 (after Ivan's feedback).
   - Metrics: `fairtag_energy_wh_total` and `fairtag_co2_grams_total` (labels `kind` = audit/report and `tier`), and the histogram `fairtag_co2_grams_per_run`.
   - The report CronJob pod lives too short to be scraped by Prometheus. So every report also saves its own footprint (energy, CO₂, tier, intensity, `"method": "estimated"`).
 - **Idle and zone switch:** for llm-large while it runs but is not used (AMBER), and for the overlap during a zone switch, we calculate power × time (`scripts/estimate_idle_co2.py`). The time comes from the metrics `fairtag_scaler_desired_replicas{deployment="llm-large"}` and `carbon_zone_switches_total`.
-- **Baseline:** we compare FairTag over a simulated day with a version that always uses llm-large in Austria and creates every report right away. Our goal is at least 30 % less CO₂.
+- **Baseline:** we compare FairTag over a simulated day with a version that always uses llm-large in Austria and creates every report right away. Our goal is at least 30 % less CO₂. Result of the SLO run on 02.12.2026: 56 % less if only working time counts, 11 % less if a loaded model uses as much power as a working one; we did not measure the idle power (SLO test report, T8).
 - Measured values (CodeCarbon, CI) and estimated values (services, idle, switch) are always shown separately. The CodeCarbon result of every CI test run is pushed to the Prometheus Pushgateway (`scripts/push_emissions.py`) and shown in the system-health dashboard, row "CI pipeline footprint (CodeCarbon, measured)" (`fairtag_ci_co2_grams`); the SLO test report lists it next to the estimated values. The report CronJob pod ends before Prometheus could scrape it, so at the end of every run it pushes its estimated energy and CO₂ counters, report failures and comment fallbacks to the same Pushgateway (job `report-worker`, `fairtag.worker.push_metrics`); the Pushgateway keeps the values of the last run. CI test run (CodeCarbon, measured): 641 tests, 27 s, 0.22 Wh, 0.024 g CO₂e (03.12.2026).
 
 ## Trade-offs

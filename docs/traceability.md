@@ -56,7 +56,7 @@ How to read the last column: **unit** = runs in CI on every pull request
 
 | Use case | Requirements | Sequence diagram |
 |---|---|---|
-| UC1 Analyse brand | F2, F3, F4, F5, F7, N1, N5, N6 | `sequence_diagram1.puml` |
-| UC2 Process pending reports | F6, F9, N6, N7 | `sequence_diagram2.puml` |
+| UC1 Analyse brand | F2, F3, F4, F5, F7, N1, N5, N6 | `seq_analyse_brand.puml` |
+| UC2 Process pending reports | F6, F9, N6, N7 | `seq_process_pending_reports.puml` |
 | UC3 View audit or report | F7, N3, N8 | `sequence_retrieve_cached_report.puml` |
 | Carbon-driven reconfiguration | F4, F5, N7, N8 | `seq_carbon_reconfiguration.puml` |

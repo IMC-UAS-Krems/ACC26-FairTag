@@ -1,7 +1,8 @@
 # ADR-005: LLM for matching, fixed formula for scoring
 
-- **Status:** Accepted (Checkpoint 1); reviewed 29–30.11.2026 against the implementation (Irena)
+- **Status:** Accepted
 - **Date:** 31.10.2026
+- **Implementation:** reviewed 29–30.11.2026 against the code (Irena).
 
 ## Context
 

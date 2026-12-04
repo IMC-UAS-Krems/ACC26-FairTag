@@ -3,6 +3,7 @@
 ' Same parts as component_diagram.puml and deployment_diagram.puml, one level higher.
 !include <C4/C4_Container>
 skinparam shadowing false
+skinparam linetype ortho
 skinparam TitleFontStyle bold
 skinparam TitleFontSize 14
 ' Same look as the other diagrams in docs/diagrams: white boxes, dark grey lines, externals light grey.
@@ -62,31 +63,34 @@ System_Boundary(fairtag, "FairTag (namespace fairtag)") {
   Container(cc, "Carbon Controller", "Python, FastAPI", "GREEN / AMBER / RED, picks the greenest EU zone, tells the Scaler. Only decides.")
   Container(scaler, "Scaler", "Python, FastAPI, RBAC on llm-large only", "Switches llm-large on/off (POST /scale) and moves it to another zone (POST /move).")
   Container(llms, "llm-small", "Ollama, always on", "Matching and chart comments outside GREEN.")
-  Container(llml, "llm-large", "Ollama, on only in GREEN, runs in the greenest zone", "Matching and chart comments in GREEN.")
+  Container(llml, "llm-large", "Ollama, off only in RED, runs in the greenest zone", "Matching and chart comments in GREEN.")
   ContainerDb(db, "Database", "PostgreSQL, StatefulSet, persistent volume", "Catalogues, products, audits with score, pairs, report and CO2 footprint.")
-  Container(prom, "Prometheus", "Metrics and alert rules", "Scrapes API, Carbon Controller, Scaler.")
+  Container(push, "Pushgateway", "Prometheus Pushgateway", "Keeps the last values of short jobs: CI CodeCarbon footprint, report worker counters.")
+  Container(prom, "Prometheus", "Metrics and alert rules", "Scrapes API, Carbon Controller, Scaler, Pushgateway.")
   Container(graf, "Grafana", "Dashboards from the repo", "System health, AI, carbon.")
 }
 
 Rel(manager, fe, "Uses", "HTTPS")
-Rel(fe, api, "Audits, reports, past audits", "REST, X-API-Key")
+Rel(fe, api, "Audits, reports", "REST, X-API-Key")
 Rel(fe, cc, "Carbon banner", "GET /carbon/status")
 Rel(client, api, "Audits", "REST, X-API-Key")
 
-Rel(api, cc, "Tier and intensity per audit", "GET /carbon/status")
+Rel(api, cc, "Tier per audit", "GET /carbon/status")
 Rel(api, llms, "Matching, comments", "HTTP")
-Rel(api, llml, "Matching, comments (GREEN only)", "HTTP")
-Rel(api, db, "Reads/writes catalogues and audits", "SQL")
-Rel(worker, cc, "Level once per run", "GET /carbon/status")
+Rel(api, llml, "GREEN only", "HTTP")
+Rel(api, db, "Catalogues, audits", "SQL")
+Rel(worker, cc, "Level per run", "GET /carbon/status")
 Rel(worker, db, "Pending reports", "SQL")
 Rel(worker, llms, "Chart comments", "HTTP")
-Rel(worker, llml, "Chart comments (GREEN only)", "HTTP")
+Rel(worker, llml, "GREEN only", "HTTP")
+Rel(worker, push, "Energy, CO2, failures", "HTTP push")
 
-Rel(cc, em, "Carbon intensity per zone", "REST")
-Rel(cc, scaler, "Replicas and zone of llm-large", "POST /scale, /move, X-Scaler-Token")
+Rel(cc, em, "Intensity per zone", "REST")
+Rel(cc, scaler, "Replicas, zone of llm-large", "POST /scale, /move")
 Rel(scaler, k8s, "Patch llm-large only", "Kubernetes API")
 
-Rel(prom, api, "Scrapes every pod with prometheus.io/scrape (API, Carbon Controller, Scaler)", "/metrics")
+Rel(prom, api, "Scrapes API, Carbon Controller, Scaler", "/metrics")
+Rel(prom, push, "Scrapes", "/metrics")
 Rel(graf, prom, "Queries", "PromQL")
 Rel(team, graf, "Watches")
 legend right

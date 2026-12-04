@@ -1,20 +1,20 @@
 @startuml seq_carbon_reconfiguration
 skinparam shadowing false
-skinparam defaultFontName Helvetica
-skinparam defaultFontSize 13
-skinparam ArrowColor #000000
-skinparam SequenceLifeLineBorderColor #555555
+skinparam ArrowColor #333333
+skinparam SequenceLifeLineBorderColor #333333
 skinparam participant {
-  BackgroundColor #F1F1F1
-  BorderColor #555555
+  BackgroundColor #FFFFFF
+  BorderColor #333333
 }
-skinparam SequenceGroupBorderColor #555555
+skinparam SequenceGroupBorderColor #333333
 skinparam SequenceGroupBackgroundColor #FFFFFF
 skinparam note {
   BackgroundColor #FFFFFF
-  BorderColor #555555
+  BorderColor #333333
 }
 skinparam responseMessageBelowArrow true
+skinparam TitleFontStyle bold
+skinparam TitleFontSize 14
 hide footbox
 autonumber
 
