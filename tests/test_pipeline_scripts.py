@@ -1,3 +1,8 @@
+"""CI/CD scripts in scripts/: versioning, PR-title check, carbon gate and the CI footprint.
+
+git, the network and CodeCarbon are replaced by fakes, so no test needs a repository or a cluster.
+"""
+
 import io
 import json
 import subprocess
@@ -49,7 +54,7 @@ def test_next_version(current, kind, expected):
 def test_parse_version():
     assert next_version.parse_version("v1.10.0") == (1, 10, 0)
     assert next_version.parse_version("2.0.1") == (2, 0, 1)
-    with pytest.raises(ValueError):
+    with pytest.raises(next_version.VersionError, match="latest"):
         next_version.parse_version("latest")
 
 

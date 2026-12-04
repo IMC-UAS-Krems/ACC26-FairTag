@@ -4,9 +4,10 @@ Why: `kubectl logs -f` must show what happens at every moment of the demo,
 and one id must tie together all lines of one request (session 7, "logs and
 distributed tracing"):
 
-    12:00:01 INFO  fairtag.api          [a1b2c3d4e5f6] POST /audits brand='pinkprice' started
-    12:00:01 INFO  fairtag.orchestrator [a1b2c3d4e5f6] audit of 'pinkprice': tier small, 412 gCO2/kWh
-    12:00:09 INFO  fairtag.api          [a1b2c3d4e5f6] POST /audits 202 in 8.1 s
+    ... 12:00:01,204 INFO  fairtag.api           [a1b2c3d4e5f6] POST /audits started
+    ... 12:00:01,310 INFO  fairtag.orchestrator  [a1b2c3d4e5f6] audit of brand 'pinkprice': 412 products,
+                                                                catalogue v3, tier small, carbon intensity 412 gCO2/kWh
+    ... 12:00:09,418 INFO  fairtag.api           [a1b2c3d4e5f6] POST /audits 202 in 8.2 s (brand 'pinkprice')
 
 Conventions:
   - The id comes from the caller's X-Request-ID header, or a new one is made;

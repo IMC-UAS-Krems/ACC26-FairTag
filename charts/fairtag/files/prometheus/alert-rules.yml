@@ -75,11 +75,11 @@ groups:
           summary: "{{ $labels.app }} is not answering /metrics"
           description: "Pod {{ $labels.pod }} has been unreachable for 2 minutes."
 
-      # The scaling hook could not change llm-large (Kubernetes API / RBAC problem).
+      # The scaling hook could not read, scale or move llm-large (Kubernetes API / RBAC problem).
       - alert: ScalerErrors
         expr: increase(fairtag_scale_requests_total{result="error"}[10m]) > 0
         labels:
           severity: warning
         annotations:
-          summary: "Scaling hook failed to scale {{ $labels.deployment }}"
+          summary: "Scaling hook failed to read, scale or move {{ $labels.deployment }}"
           description: "Check the scaler logs and its RBAC permissions."

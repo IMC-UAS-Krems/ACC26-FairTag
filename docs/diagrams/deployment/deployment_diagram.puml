@@ -2,8 +2,8 @@
 title FairTag – Deployment diagram (minikube, Helm release "fairtag")
 
 skinparam shadowing false
-skinparam nodesep 30
-skinparam ranksep 50
+skinparam nodesep 35
+skinparam ranksep 45
 skinparam node {
   BackgroundColor White
   BorderColor #333333
@@ -18,10 +18,10 @@ skinparam storage {
 }
 
 ' ---------------------------------------------------------------- outside the laptop
-node "Developer workstation" as DevPC <<device>>
 node "Analyst workstation" as AnalystPC <<device>> {
   node "Web browser" as Browser <<execution environment>>
 }
+node "Developer workstation" as DevPC <<device>>
 node "GitHub" as GitHub <<cloud service>> {
   artifact "Repository ACC26-FairTag" as Repo
 }
@@ -31,7 +31,7 @@ node "Electricity Maps" as EM <<cloud service>>
 node "Demo laptop" as Laptop <<device>> {
 
   node "GitHub Actions runner" as Runner <<execution environment>> {
-    artifact "Workflows\nCI, release, CD" as Workflows
+    artifact "Workflows\nCI, PR title, release, CD" as Workflows
     artifact "Helm chart fairtag" as Chart
   }
 
@@ -40,39 +40,48 @@ node "Demo laptop" as Laptop <<device>> {
     node "Kubernetes API server" as K8sApi <<execution environment>>
 
     node "Core node" as Core <<Kubernetes node>> {
-      node "api pod ×1–3 (autoscaled)" as ApiPod <<pod>> {
-        artifact "fairtag-api image" as ApiImg
+      together {
+        node "frontend pod" as FrontPod <<pod>> {
+          artifact "Streamlit app" as FrontImg
+        }
+        node "api pod ×1–3 (autoscaled)" as ApiPod <<pod>> {
+          artifact "fairtag-api image" as ApiImg
+        }
+        node "report-worker pod (CronJob, every 5 min)\nsame paths as the api pod" as WorkerPod <<pod>> {
+          artifact "fairtag-api image" as WorkerImg
+        }
       }
-      node "report-worker pod\n(CronJob, every 5 min)" as WorkerPod <<pod>> {
-        artifact "fairtag-api image" as WorkerImg
+      together {
+        node "carbon-controller pod" as CarbonPod <<pod>> {
+          artifact "fairtag-carbon image" as CarbonImg
+        }
+        node "scaler pod" as ScalerPod <<pod>> {
+          artifact "fairtag-scaler image" as ScalerImg
+          artifact "ServiceAccount + Role\n(scale / patch llm-large only)" as Rbac
+        }
       }
-      node "carbon-controller pod" as CarbonPod <<pod>> {
-        artifact "fairtag-carbon image" as CarbonImg
-      }
-      node "scaler pod" as ScalerPod <<pod>> {
-        artifact "fairtag-scaler image" as ScalerImg
-        artifact "ServiceAccount + Role\n(scale / patch llm-large only)" as Rbac
-      }
-      node "llm-small pod (always on)" as SmallPod <<pod>> {
-        artifact "Ollama + qwen2.5:0.5b" as SmallImg
-      }
-      node "postgres pod (StatefulSet)" as PgPod <<pod>> {
-        artifact "PostgreSQL 16\ndatabase fairtag" as PgImg
-      }
-      node "prometheus pod" as PromPod <<pod>> {
-        artifact "Prometheus + alert rules" as PromImg
-      }
-      node "grafana pod" as GrafPod <<pod>> {
-        artifact "Grafana + dashboards" as GrafImg
-      }
-      node "pushgateway pod" as PushPod <<pod>> {
-        artifact "Pushgateway\n(CI footprint, CodeCarbon)" as PushImg
-      }
-      node "frontend pod" as FrontPod <<pod>> {
-        artifact "Streamlit app" as FrontImg
+      together {
+        node "postgres pod (StatefulSet)" as PgPod <<pod>> {
+          artifact "PostgreSQL 16\ndatabase fairtag" as PgImg
+        }
+        node "llm-small pod (always on)" as SmallPod <<pod>> {
+          artifact "Ollama + qwen2.5:0.5b" as SmallImg
+        }
       }
       storage "postgres data" as PgPvc <<persistent volume>>
       storage "small model cache" as SmallPvc <<persistent volume>>
+      together {
+        node "prometheus pod\nscrapes api, carbon-controller,\nscaler, pushgateway" as PromPod <<pod>> {
+          artifact "Prometheus + alert rules" as PromImg
+          artifact "ServiceAccount + Role\n(read pods, services,\nendpoints only)" as PromRbac
+        }
+        node "grafana pod" as GrafPod <<pod>> {
+          artifact "Grafana + dashboards" as GrafImg
+        }
+        node "pushgateway pod" as PushPod <<pod>> {
+          artifact "Pushgateway\n(CI footprint, report CronJob counters)" as PushImg
+        }
+      }
     }
 
     node "Zone node ×N\n(zone = AT, NO, …)" as ZoneNode <<Kubernetes node>> {
@@ -85,51 +94,57 @@ node "Demo laptop" as Laptop <<device>> {
 }
 
 ' ---------------------------------------------------------------- delivery
-DevPC -- Repo : HTTPS\n(git push, pull request)
-Repo -- Runner : HTTPS (workflow jobs)
-Chart ..> Cluster : <<deploy>>
-Runner -- K8sApi : HTTPS (helm, kubectl proxy:\ncarbon gate, smoke test, CI footprint)
+DevPC -down- Repo : HTTPS
+Repo -down- Runner : HTTPS (jobs)
+Chart .down.> Cluster : <<deploy>>
+Runner -down- K8sApi : HTTPS (helm, kubectl proxy)
 
-' ---------------------------------------------------------------- communication paths
-Browser -- FrontPod : HTTP
-Browser -- ApiPod : HTTP + API key\n(API clients)
-FrontPod -- ApiPod : HTTP + API key
-ApiPod -- PgPod : SQL
-WorkerPod -- PgPod : SQL
-ApiPod -- CarbonPod : HTTP
-WorkerPod -- CarbonPod : HTTP
-FrontPod -- CarbonPod : HTTP (carbon banner)
-ApiPod -- SmallPod : HTTP
-ApiPod -- LargePod : HTTP
-WorkerPod -- SmallPod : HTTP (report comments)
-WorkerPod -- LargePod : HTTP (report comments)
-CarbonPod -- EM : HTTPS
-CarbonPod -- ScalerPod : HTTP + token
-ScalerPod -- K8sApi : HTTPS
-PromPod -- ApiPod : HTTP (scrape)
-PromPod -- CarbonPod : HTTP (scrape)
-PromPod -- ScalerPod : HTTP (scrape)
-PromPod -- PushPod : HTTP (scrape)
-K8sApi -- PushPod : HTTP (service proxy)
-GrafPod -- PromPod : HTTP
-DevPC -- GrafPod : HTTP (dashboards, alerts)
+' ---------------------------------------------------------------- requests
+Browser -down- FrontPod
+Browser -down- ApiPod : API key\n(API clients)
+FrontPod -right- ApiPod : API key
+FrontPod -down- CarbonPod
+
+' ---------------------------------------------------------------- audits (the report worker uses the same paths)
+ApiPod -down- CarbonPod
+ApiPod -down- PgPod : SQL
+ApiPod -down- SmallPod
+ApiPod -right- LargePod
+WorkerPod -down- PushPod
+
+' ---------------------------------------------------------------- carbon-aware control
+CarbonPod -left- EM : HTTPS
+CarbonPod -right- ScalerPod : token
+ScalerPod -up- K8sApi : HTTPS
+
+' ---------------------------------------------------------------- monitoring
+PromPod -up- K8sApi : HTTPS (read-only)
+GrafPod -left- PromPod
+DevPC -down- GrafPod : dashboards
+
+' ---------------------------------------------------------------- layout only (invisible)
+FrontPod -[hidden]right- ApiPod
+ApiPod -[hidden]right- WorkerPod
+FrontPod -[hidden]down- CarbonPod
+CarbonPod -[hidden]right- ScalerPod
+ApiPod -[hidden]down- PgPod
+PgPod -[hidden]right- SmallPod
+CarbonPod -[hidden]down- PromPod
+PgPod -[hidden]down- GrafPod
+SmallPod -[hidden]down- PushPod
 
 ' ---------------------------------------------------------------- volumes
-PgPod -- PgPvc : mount
-SmallPod -- SmallPvc : mount
-LargePod -- LargeCache : mount
-
-note bottom of ZoneNode
-  Zone mode: one node per zone; the scaler moves
-  llm-large between them. Single-node mode: all pods
-  run on the core node and llm-large never moves.
-end note
+PgPod -down- PgPvc : mount
+SmallPod -down- SmallPvc : mount
+LargePod -down- LargeCache : mount
 
 legend right
   **Notation (UML 2)**
   box with 3D edge = node (<<device>>, <<execution environment>>, <<pod>>)
   artifact = what is deployed on a node (container image, chart, role)
-  solid line = communication path, labelled with the protocol
+  solid line = communication path (HTTP unless labelled)
   ..> <<deploy>> = the chart is deployed to the cluster
+  Zone mode: one node per zone, the scaler moves llm-large
+  between them. Single-node mode: everything on the core node.
 endlegend
 @enduml

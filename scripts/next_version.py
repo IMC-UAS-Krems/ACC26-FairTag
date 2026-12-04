@@ -20,42 +20,56 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable
+from enum import StrEnum
 
-HEADER = re.compile(r"^(?P<type>\w+)(\([^)]*\))?(?P<breaking>!)?: ")
-BUMPS = {"major": 3, "minor": 2, "patch": 1}
+HEADER = re.compile(r"^(?P<type>\w+)(\([^)]*\))?(?P<breaking>!)?: ")  # "<type>(<scope>)!: "
+TAG = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")  # our tags are vX.Y.Z; the "v" is optional for manual input
+
+
+class Bump(StrEnum):
+    PATCH = "patch"
+    MINOR = "minor"
+    MAJOR = "major"
+
+
+RANK = {Bump.PATCH: 1, Bump.MINOR: 2, Bump.MAJOR: 3}  # several commits: the release takes the highest bump
+
+
+class VersionError(ValueError):
+    """A tag is not a semantic version."""
 
 
 def parse_version(tag: str) -> tuple[int, int, int]:
-    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag.strip())
-    if not m:
-        raise ValueError(f"not a semantic version tag: {tag!r}")
-    return int(m[1]), int(m[2]), int(m[3])
+    match = TAG.fullmatch(tag.strip())
+    if not match:
+        raise VersionError(f"not a semantic version tag: {tag!r}")
+    return int(match[1]), int(match[2]), int(match[3])
 
 
-def bump_kind(messages: Iterable[str]) -> str | None:
+def bump_kind(messages: Iterable[str]) -> Bump | None:
     """Highest bump required by any commit message (full message: subject + body)."""
     best = None
-    for msg in messages:
-        m = HEADER.match(msg.strip())
+    for message in messages:
+        header = HEADER.match(message.strip())
         kind = None
-        if (m and m["breaking"]) or "BREAKING CHANGE:" in msg or "BREAKING-CHANGE:" in msg:
-            kind = "major"
-        elif m and m["type"] == "feat":
-            kind = "minor"
-        elif m and m["type"] in ("fix", "perf"):
-            kind = "patch"
-        if kind and (best is None or BUMPS[kind] > BUMPS[best]):
+        if (header and header["breaking"]) or "BREAKING CHANGE:" in message or "BREAKING-CHANGE:" in message:
+            kind = Bump.MAJOR
+        elif header and header["type"] == "feat":
+            kind = Bump.MINOR
+        elif header and header["type"] in ("fix", "perf"):
+            kind = Bump.PATCH
+        if kind and (best is None or RANK[kind] > RANK[best]):
             best = kind
     return best
 
 
-def next_version(current: tuple[int, int, int], kind: str | None) -> tuple[int, int, int] | None:
+def next_version(current: tuple[int, int, int], kind: Bump | None) -> tuple[int, int, int] | None:
     major, minor, patch = current
-    if kind == "major":
+    if kind == Bump.MAJOR:
         return major + 1, 0, 0
-    if kind == "minor":
+    if kind == Bump.MINOR:
         return major, minor + 1, 0
-    if kind == "patch":
+    if kind == Bump.PATCH:
         return major, minor, patch + 1
     return None
 
@@ -74,8 +88,8 @@ def compute(git: Callable[..., str] = _git) -> tuple[str | None, str | None]:
     raw = git("log", "--format=%B%x00", rev_range)
     messages = [m for m in raw.split("\x00") if m.strip()]
     current = parse_version(last_tag) if last_tag else (0, 0, 0)
-    nxt = next_version(current, bump_kind(messages))
-    return last_tag, ".".join(map(str, nxt)) if nxt else None
+    version = next_version(current, bump_kind(messages))
+    return last_tag, ".".join(map(str, version)) if version else None
 
 
 def write_outputs(version: str | None) -> None:

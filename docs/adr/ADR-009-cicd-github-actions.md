@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 23.11.2026 (ADR-010 and ADR-011 merged into this ADR on 29.11.2026)
-- **Implementation (29.11.2026):** Workflows `ci`, `pr-title`, `release` and `cd` in `.github/workflows/`; `scripts/next_version.py` and `scripts/check_commits.py` with tests in `tests/test_pipeline_scripts.py`; `fail_under = 90` in `pyproject.toml`. Releases v0.1.0 to v0.10.1 were created from PR titles. Branch protection on `main` is on: a pull request needs 1 approval from a teammate and the status checks "CI passed" and "PR title", and only squash merges are allowed. CodeCarbon measures every CI test run; the result is in the job's artifact and on the Grafana system-health dashboard (ADR-013).
+- **Implementation (29.11.2026):** Workflows `ci`, `pr-title`, `release` and `cd` in `.github/workflows/`; `scripts/next_version.py` and `scripts/check_commits.py` with tests in `tests/test_pipeline_scripts.py`; `fail_under = 90` in `pyproject.toml`. All releases were created from PR titles. Branch protection on `main` is on: a pull request needs at least 1 approval from a teammate, a code owner review, and the status checks "CI passed" and "PR title", and only squash merges are allowed. CodeCarbon measures every CI test run; the result is in the job's artifact and on the Grafana system-health dashboard (ADR-013).
 
 ## Context
 
@@ -53,7 +53,7 @@ Three people commit code, and every merge to `main` is released and deployed aut
 
 The release job creates the tag `vX.Y.Z` and a GitHub Release with generated notes; CD builds the images as `fairtag-<service>:X.Y.Z`.
 
-**3. Merge gate: option 3.** CI runs `pytest --cov` over all services and the pipeline scripts with `fail_under = 90`. Branch protection on `main` requires a pull request with 1 approval from a teammate and the status checks "CI passed" and "PR title"; direct pushes are not possible. Tests that need the running cluster and models (`tests/ai_eval`) are not part of CI; they run in CD on a GREEN grid (ADR-012). The coverage report is attached to every CI run.
+**3. Merge gate: option 3.** CI runs `pytest --cov` over all services and the pipeline scripts with `fail_under = 90`. Branch protection on `main` requires a pull request with 1 approval from a teammate, a code owner review and the status checks "CI passed" and "PR title"; direct pushes are not possible. Tests that need the running cluster and models (`tests/ai_eval`) are not part of CI; they run in CD on a GREEN grid (ADR-012). The coverage report is attached to every CI run.
 
 ## Trade-offs
 
@@ -81,6 +81,6 @@ The release job creates the tag `vX.Y.Z` and a GitHub Release with generated not
 
 - PR titles: `type(optional scope): description`, types `feat`, `fix`, `perf`, `docs`, `style`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`.
 - Each person writes tests for their own code in `tests/`.
-- Repository settings: branch protection on `main` (1 approval, required checks "CI passed" and "PR title", branches need not be up to date), only squash merging with the PR title as default message, secret `POSTGRES_PASSWORD`, workflow permissions "read and write", optional variable `RUNNER`.
+- Repository settings: branch protection on `main` (1 approval, code owner review, required checks "CI passed" and "PR title", branches need not be up to date), only squash merging with the PR title as default message, secret `POSTGRES_PASSWORD`, workflow permissions "read and write", optional variable `RUNNER`.
 - CD keeps the values the cluster was installed with (`--reset-then-reuse-values`, Helm ≥ 3.14): a deploy changes the image version, not the setup (zone mode, check interval, local values file).
 - Runner setup as in `9-cicd` (`./config.sh`, then `./svc.sh install`). On the Mac, add `~/.docker/bin` and `~/.local/bin` to `actions-runner/.path`.

@@ -26,6 +26,7 @@ Design notes:
 import hmac
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from functools import lru_cache
 from typing import Annotated
 
@@ -70,7 +71,7 @@ class ApiKeyError(ValueError):
 
 
 @app.middleware("http")
-async def observe_request(request: Request, call_next):
+async def observe_request(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     """Request id, one log line at the start and one at the end, and the HTTP metrics."""
     token = request_id.set(new_request_id(request.headers.get(REQUEST_ID_HEADER)))
     quiet = request.url.path in QUIET_PATHS
@@ -195,7 +196,7 @@ def _status_code(status: AuditStatus) -> int:
 
 
 @app.get("/health")
-def health() -> dict:
+def health() -> dict[str, str]:
     """Liveness/readiness probe target. Also shows which version CD deployed."""
     return {"status": "ok", "service": "fairtag-api", "version": settings.app_version}
 
