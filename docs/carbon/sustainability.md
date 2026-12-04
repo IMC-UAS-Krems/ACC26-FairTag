@@ -4,7 +4,7 @@ Owner: Jessica Iozo · Status: 02.12.2026
 
 FairTag saves CO₂ by changing *when*, *where* and *with which model* the AI work
 runs. None of this is free. This page lists what each measure saves, what it
-costs, and why we accept the cost. The numbers come in the
+costs, and why we accept the cost. The measured numbers are in the
 [SLO test report](slo-test-report.md) (T8); the estimate itself is explained in ADR-019.
 
 ## What saves CO₂, and what it costs
