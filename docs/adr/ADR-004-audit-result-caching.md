@@ -1,7 +1,8 @@
 # ADR-004: Cache audit results in the database
 
-- **Status:** Accepted (Checkpoint 1); implemented 29.11.2026 in `storage.py` (ADR-024)
+- **Status:** Accepted
 - **Date:** 31.10.2026
+- **Implementation (29.11.2026):** `storage.py` (ADR-024).
 
 ## Context
 

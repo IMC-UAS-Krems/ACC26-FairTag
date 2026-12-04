@@ -1,6 +1,6 @@
 # ADR-015: Material weights as configuration, not a database table
 
-- **Status:** Accepted (team decision)
+- **Status:** Accepted
 - **Date:** 23.11.2026
 - **Implementation (28.11.2026):** Done. `material_weights.yaml` and `materials.py`, used by the scoring engine (`scoring.py`).
 
